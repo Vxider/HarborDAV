@@ -3,6 +3,10 @@
     {
       "name": "calendar_permission",
       "value": "仅同步你所选的独立 iCloud 日历，包括在系统日历中进行的更改。"
+    },
+    {
+      "name": "contact_probe_permission",
+      "value": "仅在主动诊断时查询联系人来源数量，不读取联系人内容。"
     }
   ]
 }

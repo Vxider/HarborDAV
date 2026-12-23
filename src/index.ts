@@ -1,5 +1,5 @@
 import { Dav } from './dav'
-import { parseEvent, eventData, parsePerson, personData } from './formats'
+import { parseEvent, eventData, parsePerson, personData, confirmsCreation } from './formats'
 import type {
   NativeCalendar,
   Appointment,
@@ -15,7 +15,7 @@ import type {
 } from './model'
 export * from './model'
 export { Dav } from './dav'
-export { parseEvent, eventData, parsePerson, personData } from './formats'
+export { parseEvent, eventData, parsePerson, personData, matchesPerson } from './formats'
 
 export function accountKey(user: string, book: Book): string {
   if (book.contacts || !user.trim()) throw Error('日历账户无效')
@@ -342,12 +342,20 @@ export class Contacts {
     const old = this.cache.get(person.url)
     if ((person.url && !old) || !/^[a-zA-Z0-9-]+$/.test(uuid)) throw Error('请刷新当前通讯录')
     const url = old?.url || this.book.url + uuid + '.vcf'
-    await this.dav.write(this.book, url, old?.etag || '*', personData(old, person, uuid))
+    const body = personData(old, person, uuid)
+    try {
+      await this.dav.write(this.book, url, old?.etag || '*', body)
+    } catch (failure) {
+      if (old || this.book.readOnly) throw failure
+      // Do not issue another PUT or accept an unrelated card at the same URL.
+      const observed = await this.dav.fetch(this.book, [url]).catch(() => [])
+      if (!observed.length || !confirmsCreation(observed[0].body, body)) throw failure
+    }
     this.cache.delete(url)
   }
-  async remove(url: string): Promise<void> {
+  async remove(url: string, etag: string): Promise<void> {
     const old = this.cache.get(url)
-    if (!old) throw Error('联系人已变化，请刷新')
+    if (!old || old.etag !== etag) throw Error('联系人已变化，请刷新')
     await this.dav.write(this.book, url, old.etag, '')
     this.cache.delete(url)
   }

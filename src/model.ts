@@ -21,8 +21,14 @@ export interface Item {
 export interface Person {
   url: string
   name: string
-  phone: string
-  email: string
+  etag: string
+  family: string
+  given: string
+  company: string
+  phones: string[]
+  emails: string[]
+  phoneLabels: string[]
+  emailLabels: string[]
 }
 export interface Appointment {
   id: number

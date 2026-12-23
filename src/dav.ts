@@ -187,7 +187,7 @@ export class Dav {
       }
       if (row.find('resourcetype')?.find('collection')) continue
       const tag = row.value('getetag')
-      if (!tag || entries.has(url)) throw Error('云端列表缺失版本或有重复，已停止')
+      if (!tag || tag === '*' || entries.has(url)) throw Error('云端列表缺失版本或有重复，已停止')
       entries.set(child(book, url), tag)
     }
     if (!found) throw Error('云端未确认所选集合，已停止')
@@ -231,7 +231,7 @@ export class Dav {
         const url = child(book, row.value('href'))
         const body = row.find(data, book.contacts ? CARD : CAL)?.text
         const etag = row.value('getetag')
-        if (!need.delete(url) || !body || !etag) throw Error('资源响应不完整')
+        if (!need.delete(url) || !body || !etag || etag === '*') throw Error('资源响应不完整')
         result.push({ url, etag, body })
       }
       if (need.size) throw Error('服务器未返回所有请求的资源')

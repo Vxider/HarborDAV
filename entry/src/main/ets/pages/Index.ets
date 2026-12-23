@@ -1,9 +1,10 @@
+import { inspectSources } from '../platform/Sources'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
-import { Book, CalendarSync, Contacts, Dav, Person, Link, titleFor } from '../core/index'
+import { Book, CalendarSync, Contacts, Dav, Person, Link, titleFor, matchesPerson } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
 import { openCalendar, Session } from '../platform/Calendar'
-import { FULL_CALENDAR } from '../platform/Mode'
+import { FULL_CALENDAR, CONTACT_PROBE } from '../platform/Mode'
 
 const ink = '#11364A'
 const teal = '#08766B'
@@ -31,8 +32,15 @@ struct Index {
   @State writable: boolean = false
   @State editing: boolean = false
   @State fullName: string = ''
-  @State phone: string = ''
-  @State email: string = ''
+  @State family: string = ''
+  @State given: string = ''
+  @State company: string = ''
+  @State phones: string[] = []
+  @State emails: string[] = []
+  @State phoneLabels: string[] = []
+  @State emailLabels: string[] = []
+  @State sources: string = ''
+  private version: string = ''
   @State editUrl: string = ''
   @State deletion: string = ''
   @State adding: boolean = false
@@ -64,8 +72,7 @@ struct Index {
   onPageShow(): void {
     if (this.connected && !this.busy && !this.editing && !this.adding && !this.deletion && Date.now() - this.last > 30000) {
       this.task(async () => {
-        if (this.current) await this.syncBook(this.current)
-        if (this.contacts) await this.readPeople()
+        await this.refreshSelected(this.current, this.activeAddress)
       })
     }
   }
@@ -111,8 +118,21 @@ struct Index {
     this.error = !!calendarError || !!addressError
     const selected = this.calendars.find((b:Book) => b.url === login.calendarUrl)
     const address = this.addresses.find((b:Book) => b.url === login.contactUrl)
-    if (selected && !selected.readOnly) await this.syncBook(selected)
-    if (address) await this.openPeople(address)
+    await this.refreshSelected(selected, address)
+    if (calendarError || addressError) this.notice = calendarError || addressError
+  }
+
+  private async refreshSelected(calendar?: Book, address?: Book): Promise<void> {
+    const failures: string[] = []
+    if (calendar && !calendar.readOnly) {
+      try { await this.syncBook(calendar) }
+      catch (e) { failures.push('日历 · ' + (e as Error).message) }
+    }
+    if (address) {
+      try { await this.openPeople(address) }
+      catch (e) { failures.push('通讯录 · ' + (e as Error).message) }
+    }
+    if (failures.length > 0) throw new Error(failures.join('\n'))
   }
 
   private async syncBook(book: Book): Promise<void> {
@@ -193,21 +213,33 @@ struct Index {
     this.draftId = util.generateRandomUUID()
     this.editUrl = p?.url ?? ''
     this.fullName = p?.name ?? ''
-    this.phone = p?.phone ?? ''
-    this.email = p?.email ?? ''
+    this.family = p?.family ?? ''
+    this.given = p?.given ?? ''
+    this.company = p?.company ?? ''
+    this.version = p?.etag ?? ''
+    this.phones = p?.phones.length ? p.phones.slice() : ['']
+    this.emails = p?.emails.length ? p.emails.slice() : ['']
+    this.phoneLabels = p?.phoneLabels.slice() ?? []
+    this.emailLabels = p?.emailLabels.slice() ?? []
     this.deletion = ''
     this.editing = true
   }
 
   private async submit(remove: boolean): Promise<void> {
     if (!this.contacts || !this.writable) return
-    const p: Person = { url: this.editUrl, name: this.fullName.trim(), phone: this.phone.trim(), email: this.email.trim() }
+    const p: Person = {
+      url: this.editUrl, etag: this.version, name: this.fullName.trim() || this.family.trim() + this.given.trim(),
+      family: this.family.trim(), given: this.given.trim(), company: this.company.trim(),
+      phones: this.phones.map((v: string) => v.trim()), emails: this.emails.map((v: string) => v.trim()),
+      phoneLabels: this.phoneLabels, emailLabels: this.emailLabels
+    }
     this.deletion = ''
-    if (remove) await this.contacts.remove(p.url)
+    if (remove) await this.contacts.remove(p.url, p.etag)
     else await this.contacts.save(p, this.draftId)
     this.editing = false
-    this.people = []
-    await this.readPeople()
+    this.people = this.people.filter((v: Person) => v.url !== p.url)
+    try { await this.readPeople() }
+    catch (e) { throw new Error('iCloud 已确认提交，列表刷新失败。请点「打开或刷新」，无需重复提交。') }
   }
 
   private async disconnect(): Promise<void> {
@@ -234,8 +266,15 @@ struct Index {
     this.draftId = ''
     this.search = ''
     this.fullName = ''
-    this.phone = ''
-    this.email = ''
+    this.phones = []
+    this.emails = []
+    this.phoneLabels = []
+    this.emailLabels = []
+    this.family = ''
+    this.given = ''
+    this.company = ''
+    this.sources = ''
+    this.version = ''
     this.deletion = ''
     this.editing = false
     this.connected = false
@@ -244,7 +283,7 @@ struct Index {
 
   private filtered(): Person[] {
     const key = this.search.trim().toLowerCase()
-    return this.people.filter((p: Person) => (p.name + p.phone + p.email).toLowerCase().includes(key))
+    return this.people.filter((p: Person) => matchesPerson(p, key))
   }
 
   @Builder
@@ -319,7 +358,7 @@ struct Index {
         .textAlign(TextAlign.Center).backgroundColor('#E1F3EF').borderRadius(21)
       Column({space:3}) {
         Text(p.name || '未命名').fontColor(ink).fontWeight(FontWeight.Medium)
-        Text(p.phone || p.email).fontSize(13).fontColor(muted)
+        Text(p.phones[0] || p.emails[0] || p.company).fontSize(13).fontColor(muted)
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Text('›').fontColor(muted).fontSize(24)
     }.width('100%').onClick(() => { this.edit(p) })
@@ -362,7 +401,7 @@ struct Index {
             Button('＋ 新建').backgroundColor(teal).onClick(() => { this.edit() })
           }
         }.width('100%')
-        TextInput({placeholder:'搜索姓名、号码或邮箱',text:this.search})
+        TextInput({placeholder:'搜索姓名、公司、号码或邮箱',text:this.search})
           .onChange((s:string) => { this.search = s; this.page = 0 })
         ForEach(this.filtered().slice(this.page*30,this.page*30+30),(p:Person) => {
           this.personRow(p)
@@ -392,16 +431,48 @@ struct Index {
   }
 
   @Builder
+  fieldRow(index: number, phone: boolean) {
+    Row({space:8}) {
+      Text(phone ? (this.phoneLabels[index] || '电话') : (this.emailLabels[index] || '邮箱'))
+        .width(62).fontSize(13).fontColor(muted).maxLines(2)
+      TextInput({placeholder:phone ? '电话号码' : '邮箱地址', text:phone ? this.phones[index] : this.emails[index]})
+        .type(phone ? InputType.PhoneNumber : InputType.Email).enabled(this.writable).layoutWeight(1)
+        .onChange((v:string) => {
+          this.deletion = ''
+          if (phone) this.phones[index] = v
+          else this.emails[index] = v
+        })
+    }.width('100%')
+  }
+
+  @Builder
   editPanel() {
     Column({space:14}) {
-      this.heading(this.editUrl ? '联系人详情' : '新建联系人','iCloud · ' + this.contactsTitle + '  /  仅显示首个电话和邮箱，保留其他字段。')
-      TextInput({placeholder:'显示姓名',text:this.fullName}).enabled(this.writable)
-        .onChange((v:string) => { this.fullName = v })
-      TextInput({placeholder:'电话',text:this.phone}).enabled(this.writable)
-        .onChange((v:string) => { this.phone = v })
-      TextInput({placeholder:'邮箱',text:this.email}).enabled(this.writable)
-        .onChange((v:string) => { this.email = v })
+      this.heading(this.editUrl ? '联系人详情' : '新建联系人','iCloud · ' + this.contactsTitle +
+        (this.writable ? '  /  清空号码或邮箱并保存会移除该项。' : '  /  只读'))
+      TextInput({placeholder:'显示姓名（留空时使用姓和名）',text:this.fullName}).enabled(this.writable)
+        .onChange((v:string) => { this.fullName = v; this.deletion = '' })
+      Row({space:8}) {
+        TextInput({placeholder:'姓',text:this.family}).layoutWeight(1).enabled(this.writable)
+          .onChange((v:string) => { this.family = v; this.deletion = '' })
+        TextInput({placeholder:'名',text:this.given}).layoutWeight(1).enabled(this.writable)
+          .onChange((v:string) => { this.given = v; this.deletion = '' })
+      }
+      TextInput({placeholder:'公司',text:this.company}).enabled(this.writable)
+        .onChange((v:string) => { this.company = v; this.deletion = '' })
+      ForEach(this.phones, (v:string, i:number) => {
+        this.fieldRow(i, true)
+      }, (v:string, i:number) => 'phone-' + i)
       if (this.writable) {
+        Button('＋ 添加电话').fontColor(teal).backgroundColor(paper)
+          .onClick(() => { this.phones.push(''); this.deletion = '' })
+      }
+      ForEach(this.emails, (v:string, i:number) => {
+        this.fieldRow(i, false)
+      }, (v:string, i:number) => 'mail-' + i)
+      if (this.writable) {
+        Button('＋ 添加邮箱').fontColor(teal).backgroundColor(paper)
+          .onClick(() => { this.emails.push(''); this.deletion = '' })
         Button('保存到 iCloud').width('100%').backgroundColor(teal)
           .onClick(() => { this.task(async () => { await this.submit(false) }) })
         if (this.editUrl.length > 0) {
@@ -433,6 +504,15 @@ struct Index {
         }
         if (this.notice.length>0) {
           Text(this.notice).fontColor(this.error ? '#9D3225' : teal).fontSize(14).lineHeight(22).width('100%')
+        }
+        if (CONTACT_PROBE && !this.editing && !this.adding) {
+          Button('只读检测系统联系人来源').backgroundColor(ink).onClick(() => {
+            this.task(async () => {
+              this.sources = ''
+              this.sources = await inspectSources(this.getUIContext().getHostContext() as common.UIAbilityContext)
+            })
+          })
+          if (this.sources) { Text(this.sources).fontColor(muted).fontSize(14).width('100%') }
         }
         if (!this.connected) {
           this.loginPanel()

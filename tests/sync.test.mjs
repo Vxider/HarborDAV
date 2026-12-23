@@ -10,7 +10,8 @@ import {
   parseEvent,
   eventData,
   personData,
-  parsePerson
+  parsePerson,
+  matchesPerson
 } from '../entry/src/main/ets/core/index.js'
 
 const user = 'private@example.com'
@@ -278,7 +279,7 @@ test('all-day time, simple repeat and unsafe repeat exceptions', () => {
 test('vCard preserves grouped fields, second number, photo, folding and structured name', () => {
   const item = { url: 'a', body: card, etag: '"1"' }
   const p = parsePerson(item)
-  const body = personData(item, { ...p, phone: '888', name: '李'.repeat(80) }, 'x')
+  const body = personData(item, { ...p, phones: ['888', '456'], name: '李'.repeat(80) }, 'x')
   for (const part of ['item1.TEL;TYPE=HOME:888', 'TEL:456', 'N:张;三;;;', 'YWJjXQ=='])
     assert.ok(body.includes(part))
   assert.equal(parsePerson({ ...item, body }).name, '李'.repeat(80))
@@ -289,19 +290,28 @@ test('isolated contact CRUD and stale etag protection', async () => {
     contacts = new Contacts(cards, wire)
   const [p] = (await contacts.refresh()).people
   wire.put(wire.url, card)
-  await assert.rejects(contacts.save({ ...p, phone: '988' }, 'key'), /云端/)
-  await contacts.refresh()
-  await contacts.save({ ...p, phone: '987' }, 'key')
-  assert.equal((await contacts.refresh()).people[0].phone, '987')
+  await assert.rejects(contacts.save({ ...p, phones: ['988', '456'] }, 'key'), /云端/)
+  const [fresh] = (await contacts.refresh()).people
+  await assert.rejects(contacts.save({ ...p, name: '过期' }, 'key'), /云端/)
+  await assert.rejects(contacts.remove(p.url, p.etag), /已变化/)
+  await contacts.save({ ...fresh, phones: ['987', '456'] }, 'key')
+  const [saved] = (await contacts.refresh()).people
+  assert.equal(saved.phones[0], '987')
   await contacts.save({ ...p, url: '', name: '小蓝' }, 'abc2')
   assert.equal((await contacts.refresh()).people.length, 2)
-  await contacts.remove(p.url)
+  await contacts.remove(p.url, saved.etag)
   assert.equal((await contacts.refresh()).people.length, 1)
   assert.throws(() => new Contacts(book, wire))
 })
-test('no Contacts Kit permissions or default calendar access', () => {
+test('contact permissions restricted to explicitly enabled read-only probe; no default calendar access', () => {
   const manifest = JSON.parse(readFileSync('entry/src/main/module.json5'))
-  assert.ok(manifest.module.requestPermissions.every((p) => !p.name.includes('CONTACT')))
+  const probe = readFileSync('entry/src/main/ets/platform/Mode.ets', 'utf8').includes(
+    'CONTACT_PROBE: boolean = true'
+  )
+  assert.deepEqual(
+    manifest.module.requestPermissions.map((p) => p.name).filter((p) => p.includes('CONTACT')),
+    probe ? ['ohos.permission.READ_CONTACTS'] : []
+  )
   const source = readFileSync('entry/src/main/ets/platform/Calendar.ets', 'utf8')
   assert.doesNotMatch(source, /\.getCalendar\(|CalendarType\.LOCAL|\.deleteCalendar\(/)
 })
@@ -355,4 +365,138 @@ test('readonly calendar or contact book cannot be written', async () => {
   await assert.rejects(new Dav(f.wire).write({ ...cards, readOnly: true }, cards.url + 'a.vcf', '*', card))
   assert.throws(() => newSnapshot(user, { ...book, readOnly: true }, f.cal))
   assert.equal(f.wire.requests.length, 0)
+})
+
+test('multiple phone numbers and emails keep their exact group labels when slots are cleared', () => {
+  const source = {
+    url: 'a',
+    etag: '"2"',
+    body: card.replace(
+      'TEL:456',
+      [
+        'item2.TEL;TYPE=WORK:456',
+        'item2.X-ABLabel:_$!<Work>!$_',
+        'item2.EMAIL;TYPE=work:work@example.org',
+        'EMAIL;TYPE=home:home@example.org'
+      ].join('\n')
+    )
+  }
+  const person = parsePerson(source)
+  assert.deepEqual(person.phoneLabels, ['家', '工作'])
+  const body = personData(
+    source,
+    { ...person, phones: ['', '789', '102'], emails: ['', 'abc@example.org', 'new@example.org'] },
+    'x'
+  )
+  assert.ok(!body.includes('item1.'))
+  assert.match(body, /item2.TEL;TYPE=WORK:789/)
+  assert.ok(body.includes('item2.X-ABLabel:_$!<Work>!$_'))
+  assert.match(body, /EMAIL;TYPE=home:abc@example.org/)
+  const result = parsePerson({ ...source, body })
+  assert.deepEqual(result.phones, ['789', '102'])
+  assert.deepEqual(result.emails, ['abc@example.org', 'new@example.org'])
+  assert.ok(matchesPerson(result, '102'))
+  assert.ok(matchesPerson(result, 'NEW@EXAMPLE'))
+  assert.throws(() => personData(source, { ...person, phones: ['123'] }, 'x'), /不完整/)
+})
+test('vCard 4 keeps quoted parameters, tel URI extensions, structured names and departments', () => {
+  const source = {
+    url: 'a',
+    etag: '"2"',
+    body: [
+      'BEGIN:VCARD',
+      'VERSION:4.0',
+      'UID:id',
+      'FN:Smith',
+      'N;LANGUAGE=en:Smith;Lee;M;Dr.;Jr.',
+      'ORG:Acme\\;Co;Lab;Team',
+      'TEL;VALUE=uri;X-REF="a:b":tel:+1-333-555;ext=12',
+      'END:VCARD'
+    ].join('\r\n')
+  }
+  const p = parsePerson(source)
+  assert.equal(p.company, 'Acme;Co')
+  assert.equal(p.phones[0], '+1-333-555;ext=12')
+  assert.ok(matchesPerson(p, '333555'))
+  assert.ok(matchesPerson(p, 'acme'))
+  const result = personData(
+    source,
+    { ...p, company: 'New;Co', family: 'Jones', phones: ['+1-333-556;ext=13'] },
+    'x'
+  )
+  assert.ok(result.includes('N;LANGUAGE=en:Jones;Lee;M;Dr.;Jr.'))
+  assert.ok(result.includes('TEL;VALUE=uri;X-REF="a:b":tel:+1-333-556;ext=13'))
+  assert.ok(result.includes('ORG:New\\;Co;Lab;Team'))
+  assert.throws(() => personData(source, { ...p, company: 'a\nEND:VCARD' }, 'x'))
+})
+test('refresh handles server additions, remote edit and removal; unchanged cards need no REPORT', async () => {
+  const wire = new Server(cards),
+    c = new Contacts(cards, wire)
+  await c.refresh()
+  const n = wire.requests.length
+  await c.refresh()
+  assert.deepEqual(
+    wire.requests.slice(n).map((r) => r.method),
+    ['PROPFIND']
+  )
+  wire.put(cards.url + 'second.vcf', card.replace('UID:p', 'UID:q').replace('张三', '另一个'))
+  wire.put(wire.url, card.replace('456', '789'))
+  const { people } = await c.refresh()
+  assert.equal(people.length, 2)
+  assert.equal(people.find((p) => p.url === wire.url).phones[1], '789')
+  wire.items.delete(wire.url)
+  assert.equal((await c.refresh()).people.length, 1)
+  assert.equal(
+    wire.requests.some((r) => ['PUT', 'DELETE'].includes(r.method)),
+    false
+  )
+})
+test('CardDAV writes stay inside one address book, never affect another cache', async () => {
+  const wire = new Server(cards),
+    a = new Contacts(cards, wire)
+  const [p] = (await a.refresh()).people
+  const b = { ...cards, url: cards.url + 'other/' }
+  const otherWire = new Server(b),
+    other = new Contacts(b, otherWire)
+  await other.refresh()
+  await assert.rejects(other.save(p, 'x'))
+  await assert.rejects(other.remove(p.url, p.etag))
+  assert.equal(
+    otherWire.requests.some((r) => ['PUT', 'DELETE'].includes(r.method)),
+    false
+  )
+})
+test('diagnostics only count sources and never read or write contact records', () => {
+  const code = readFileSync('entry/src/main/ets/platform/Sources.ets', 'utf8')
+  assert.match(code, /contact\.queryHolders\(ctx\)/)
+  assert.doesNotMatch(code, /contact\.(add|delete|update|queryContact)|WRITE_CONTACTS|console\.|hilog\./)
+})
+test('new contact recovers a lost acknowledgement using only the exact draft and UID', async () => {
+  const wire = new Server(cards)
+  const c = new Contacts(cards, wire)
+  const [p] = (await c.refresh()).people
+  const draft = { ...p, url: '', name: '新名片' }
+  const send = wire.send.bind(wire)
+  wire.send = async (...a) => {
+    const result = await send(...a)
+    if (a[1] === 'PUT' && result.status === 201) throw Error('lost response')
+    return result
+  }
+  await c.save(draft, 'draft-id')
+  assert.equal(wire.items.size, 2)
+  assert.equal(wire.requests.filter((r) => r.method === 'PUT').length, 1)
+  await assert.rejects(c.save({ ...draft, name: '不同内容' }, 'draft-id'), /云端/)
+  assert.equal(parsePerson({ ...wire.items.get(cards.url + 'draft-id.vcf'), url: '' }).name, '新名片')
+})
+test('failed contact refresh retains the last complete, versioned cache', async () => {
+  const wire = new Server(cards),
+    c = new Contacts(cards, wire)
+  const [p] = (await c.refresh()).people
+  wire.put(wire.url, card.replace('123', '321'))
+  const send = wire.send.bind(wire)
+  wire.send = async (...a) => (a[1] === 'REPORT' ? multi([]) : send(...a))
+  await assert.rejects(c.refresh())
+  await assert.rejects(c.remove(p.url, p.etag), /云端/)
+  wire.send = send
+  assert.equal((await c.refresh()).people[0].phones[0], '321')
 })

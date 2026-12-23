@@ -2088,7 +2088,7 @@ var Dav = class {
       }
       if (row.find("resourcetype")?.find("collection")) continue;
       const tag = row.value("getetag");
-      if (!tag || entries.has(url)) throw Error("云端列表缺失版本或有重复，已停止");
+      if (!tag || tag === "*" || entries.has(url)) throw Error("云端列表缺失版本或有重复，已停止");
       entries.set(child(book, url), tag);
     }
     if (!found) throw Error("云端未确认所选集合，已停止");
@@ -2112,7 +2112,7 @@ var Dav = class {
         const url = child(book, row.value("href"));
         const body = row.find(data, book.contacts ? CARD : CAL)?.text;
         const etag = row.value("getetag");
-        if (!need.delete(url) || !body || !etag) throw Error("资源响应不完整");
+        if (!need.delete(url) || !body || !etag || etag === "*") throw Error("资源响应不完整");
         result.push({ url, etag, body });
       }
       if (need.size) throw Error("服务器未返回所有请求的资源");
@@ -2159,51 +2159,168 @@ function serialize(rows) {
     return out;
   }).join("\r\n") + "\r\n";
 }
-function put(rows, key, val, header = key) {
+function put(rows, key, val, header2 = key) {
   const at = rows.findIndex((l) => name(l) === key);
-  if (at < 0) rows.push(header + ":" + val);
-  else rows[at] = header + ":" + val;
+  if (at < 0) rows.push(header2 + ":" + val);
+  else rows[at] = header2 + ":" + val;
+}
+function separator(line) {
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') quoted = !quoted;
+    if (line[i] === ":" && !quoted) return i;
+  }
+  throw Error("名片属性缺少分隔符");
+}
+function header(line) {
+  return line.slice(0, separator(line));
+}
+function cardValue(line) {
+  return line.slice(separator(line) + 1);
+}
+function group(line) {
+  return /^([^. ;:]+)\./.exec(line)?.[1].toLowerCase();
+}
+function parts(raw) {
+  const fields = [""];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === ";") fields.push("");
+    else if (raw[i] === "\\" && i + 1 < raw.length) fields[fields.length - 1] += raw[i] + raw[++i];
+    else fields[fields.length - 1] += raw[i];
+  }
+  return fields;
+}
+function contactValue(line) {
+  const raw = cardValue(line);
+  if (name(line) === "TEL" && /^tel:/i.test(raw)) return raw.slice(4);
+  return unescape(raw);
 }
 function parsePerson(item) {
   const rows = lines(item.body);
-  if (rows[0].toUpperCase() !== "BEGIN:VCARD" || rows[rows.length - 1].toUpperCase() !== "END:VCARD" || rows.filter((l) => /^BEGIN:VCARD$/i.test(l)).length !== 1 || /group/i.test(read(rows, "KIND") + read(rows, "X-ADDRESSBOOKSERVER-KIND")) || !["3.0", "4.0"].includes(read(rows, "VERSION")) || /ENCODING=QUOTED-PRINTABLE/i.test(item.body))
+  if (rows[0].toUpperCase() !== "BEGIN:VCARD" || rows[rows.length - 1].toUpperCase() !== "END:VCARD" || rows.filter((l) => /^(BEGIN|END):/i.test(l)).length !== 2 || /group/i.test(read(rows, "KIND") + read(rows, "X-ADDRESSBOOKSERVER-KIND")) || !["3.0", "4.0"].includes(read(rows, "VERSION")) || /ENCODING=QUOTED-PRINTABLE/i.test(item.body))
     throw Error("暂不支持此名片");
+  const labels = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const prefix = group(row);
+    if (prefix && name(row) === "X-ABLABEL") labels.set(prefix, contactValue(row));
+  }
+  const label = (line) => {
+    const tag = labels.get(group(line) || "") || /;TYPE="?([^";,]+)/i.exec(header(line))?.[1] || "";
+    const plain = tag.replace(/^_\$!<(.+)>!\$_$/, "$1");
+    const known = /* @__PURE__ */ new Map([
+      ["cell", "手机"],
+      ["mobile", "手机"],
+      ["work", "工作"],
+      ["home", "住宅"],
+      ["internet", "邮箱"],
+      ["voice", "电话"]
+    ]);
+    return known.get(plain.toLowerCase()) || plain;
+  };
+  const tel = rows.filter((l) => name(l) === "TEL");
+  const mail = rows.filter((l) => name(l) === "EMAIL");
+  const field = (key) => {
+    const l = find(rows, key);
+    return l ? cardValue(l) : "";
+  };
+  const structured = parts(field("N"));
   return {
     url: item.url,
-    name: read(rows, "FN"),
-    phone: read(rows, "TEL").replace(/^tel:/i, ""),
-    email: read(rows, "EMAIL")
+    etag: item.etag,
+    name: unescape(field("FN")),
+    family: unescape(structured[0]),
+    given: unescape(structured[1] || ""),
+    company: unescape(parts(field("ORG"))[0]),
+    phones: tel.map(contactValue),
+    emails: mail.map(contactValue),
+    phoneLabels: tel.map(label),
+    emailLabels: mail.map(label)
   };
 }
+function confirmsCreation(actual, expected) {
+  const stable = (body) => lines(body).filter((line) => name(line) !== "REV").join("\n");
+  return stable(actual) === stable(expected);
+}
+function matchesPerson(person, query) {
+  const key = query.trim().toLowerCase();
+  if (!key) return true;
+  const fields = [
+    person.name,
+    person.family + person.given,
+    person.given + " " + person.family,
+    person.company,
+    ...person.emails,
+    ...person.phones
+  ];
+  if (fields.some((x) => x.toLowerCase().includes(key))) return true;
+  const digits = key.replace(/\D/g, "");
+  return !!digits && /^[+\d\s().-]+$/.test(key) && person.phones.some((p) => p.replace(/\D/g, "").includes(digits));
+}
 function personData(old, person, uuid) {
-  if (!person.name.trim() || /[\r\n]/.test(person.name + person.email + person.phone))
+  const fields = [
+    person.name,
+    person.family,
+    person.given,
+    person.company,
+    ...person.phones,
+    ...person.emails
+  ];
+  if (!person.name.trim() || fields.some((s) => /[\r\n\0]/.test(s)) || !/^[a-zA-Z0-9-]+$/.test(uuid))
     throw Error("请填写有效的姓名和联系方式");
   const prev = old ? parsePerson(old) : void 0;
+  if (prev && (person.etag !== prev.etag || person.url !== prev.url))
+    throw Error("云端名片已更新，请重新打开联系人");
   const rows = old ? lines(old.body).slice(0, -1) : ["BEGIN:VCARD", "VERSION:3.0", "UID:" + uuid];
-  if (person.name !== prev?.name) {
-    put(rows, "FN", escape(person.name));
-    const current = find(rows, "N");
-    if (!current || prev && value(current) === ";" + escape(prev.name) + ";;;")
-      put(rows, "N", ";" + escape(person.name) + ";;;");
-  }
-  const update = (key, s, def) => {
-    const line = find(rows, key);
-    if (!s) {
-      if (line) {
-        rows.splice(rows.indexOf(line), 1);
-        const group = /^([^.;:]+)\./.exec(line);
-        if (group) {
-          const label = rows.findIndex((l) => l.startsWith(group[1] + ".") && name(l) === "X-ABLABEL");
-          if (label >= 0) rows.splice(label, 1);
-        }
-      }
-      return;
-    }
-    const uri = key === "TEL" && (/^tel:/i.test(value(line)) || /;VALUE=uri/i.test(line));
-    put(rows, key, (uri ? "tel:" : "") + escape(s), line ? line.slice(0, line.indexOf(":")) : def);
+  const replace = (key, s) => {
+    const l = find(rows, key);
+    put(rows, key, s, l ? header(l) : key);
   };
-  if (person.phone !== prev?.phone) update("TEL", person.phone, "TEL;TYPE=CELL");
-  if (person.email !== prev?.email) update("EMAIL", person.email, "EMAIL;TYPE=INTERNET");
+  if (prev?.name !== person.name) replace("FN", escape(person.name));
+  const current = find(rows, "N");
+  const automatic = prev && current && cardValue(current) === ";" + escape(prev.name) + ";;;" && !person.family && person.given === prev.given;
+  if (!current || person.family !== prev?.family || person.given !== prev?.given || automatic) {
+    const values = current ? parts(cardValue(current)) : ["", "", "", "", ""];
+    while (values.length < 5) values.push("");
+    if (!current || person.family !== prev?.family) values[0] = escape(person.family);
+    if (!current || person.given !== prev?.given || automatic)
+      values[1] = escape(
+        automatic || !person.family && !person.given && !current ? person.name : person.given
+      );
+    replace("N", values.join(";"));
+  }
+  if (person.company !== (prev?.company || "")) {
+    const org = find(rows, "ORG");
+    const values = org ? parts(cardValue(org)) : [];
+    values[0] = escape(person.company);
+    replace("ORG", values.join(";"));
+  }
+  const removed = /* @__PURE__ */ new Set();
+  const update = (key, values, def) => {
+    let index = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const line = rows[i];
+      if (name(line) !== key) continue;
+      const next = values[index++];
+      if (next === void 0) throw Error("名片字段不完整，请刷新后重试");
+      if (next === contactValue(line)) continue;
+      if (!next) {
+        const prefix = group(line);
+        if (prefix) removed.add(prefix);
+        rows.splice(i--, 1);
+        continue;
+      }
+      const uri = key === "TEL" && (/^tel:/i.test(cardValue(line)) || /;VALUE=uri/i.test(header(line)));
+      rows[i] = header(line) + ":" + (uri ? "tel:" + next.replace(/^tel:/i, "") : escape(next));
+    }
+    for (const s of values.slice(index)) if (s) rows.push(def + ":" + escape(s));
+  };
+  update("TEL", person.phones, "TEL;TYPE=CELL");
+  update("EMAIL", person.emails, "EMAIL;TYPE=INTERNET");
+  for (const prefix of removed) {
+    if (rows.some((l) => group(l) === prefix && name(l) !== "X-ABLABEL")) continue;
+    for (let i = rows.length - 1; i >= 0; i--)
+      if (group(rows[i]) === prefix && name(rows[i]) === "X-ABLABEL") rows.splice(i, 1);
+  }
   put(rows, "REV", stamp(Date.now()));
   return serialize([...rows, "END:VCARD"]);
 }
@@ -2292,13 +2409,13 @@ function eventData(old, event) {
     throw Error("无法无损回写该日程");
   const prev = old ? parseEvent(old) : void 0;
   if (prev && (prev.uid !== event.uid || prev.protectedFields)) throw Error("受保护的日程");
-  const parts = old ? eventParts(old) : {
+  const parts2 = old ? eventParts(old) : {
     head: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//HarborDAV//HarmonyOS//ZH", "BEGIN:VEVENT"],
     rows: ["UID:" + escape(event.uid)],
     alarms: [],
     tail: ["END:VEVENT", "END:VCALENDAR"]
   };
-  const { rows } = parts;
+  const { rows } = parts2;
   put(rows, "DTSTAMP", stamp(Date.now()));
   put(rows, "LAST-MODIFIED", stamp(Date.now()));
   if (prev?.title !== event.title) put(rows, "SUMMARY", escape(event.title));
@@ -2314,9 +2431,9 @@ function eventData(old, event) {
       );
   }
   if (JSON.stringify(prev?.reminder || []) !== JSON.stringify(event.reminder)) {
-    if (parts.alarms.some((l) => /^ACTION:(?!DISPLAY)/i.test(l)) || parts.alarms.filter((l) => name(l) === "TRIGGER").length !== (prev?.reminder.length || 0))
+    if (parts2.alarms.some((l) => /^ACTION:(?!DISPLAY)/i.test(l)) || parts2.alarms.filter((l) => name(l) === "TRIGGER").length !== (prev?.reminder.length || 0))
       throw Error("复杂提醒暂不回写");
-    parts.alarms = event.reminder.flatMap((n) => [
+    parts2.alarms = event.reminder.flatMap((n) => [
       "BEGIN:VALARM",
       "ACTION:DISPLAY",
       "DESCRIPTION:Reminder",
@@ -2324,7 +2441,7 @@ function eventData(old, event) {
       "END:VALARM"
     ]);
   }
-  return serialize([...parts.head, ...rows, ...parts.alarms, ...parts.tail]);
+  return serialize([...parts2.head, ...rows, ...parts2.alarms, ...parts2.tail]);
 }
 
 // src/index.ts
@@ -2611,12 +2728,19 @@ var Contacts = class {
     const old = this.cache.get(person.url);
     if (person.url && !old || !/^[a-zA-Z0-9-]+$/.test(uuid)) throw Error("请刷新当前通讯录");
     const url = old?.url || this.book.url + uuid + ".vcf";
-    await this.dav.write(this.book, url, old?.etag || "*", personData(old, person, uuid));
+    const body = personData(old, person, uuid);
+    try {
+      await this.dav.write(this.book, url, old?.etag || "*", body);
+    } catch (failure) {
+      if (old || this.book.readOnly) throw failure;
+      const observed = await this.dav.fetch(this.book, [url]).catch(() => []);
+      if (!observed.length || !confirmsCreation(observed[0].body, body)) throw failure;
+    }
     this.cache.delete(url);
   }
-  async remove(url) {
+  async remove(url, etag) {
     const old = this.cache.get(url);
-    if (!old) throw Error("联系人已变化，请刷新");
+    if (!old || old.etag !== etag) throw Error("联系人已变化，请刷新");
     await this.dav.write(this.book, url, old.etag, "");
     this.cache.delete(url);
   }
@@ -2627,6 +2751,7 @@ export {
   Dav,
   accountKey,
   eventData,
+  matchesPerson,
   newSnapshot,
   parseEvent,
   parsePerson,
