@@ -25,6 +25,14 @@ export interface Person {
     family: string;
     given: string;
     company: string;
+    job: string;
+    nickname: string;
+    birthday: string;
+    note: string;
+    photo: string;
+    addresses: string[][];
+    addressLabels: string[];
+    websites: string[];
     phones: string[];
     emails: string[];
     phoneLabels: string[];

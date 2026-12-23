@@ -42,7 +42,7 @@
           "abilities": [
             "EntryAbility"
           ],
-          "when": "inuse"
+          "when": "always"
         }
       },
       {
@@ -52,8 +52,36 @@
           "abilities": [
             "EntryAbility"
           ],
-          "when": "inuse"
+          "when": "always"
         }
+      },
+      {
+        "name": "ohos.permission.READ_CONTACTS",
+        "reason": "$string:group_permission",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.WRITE_CONTACTS",
+        "reason": "$string:group_permission",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "SyncWorker",
+        "srcEntry": "./ets/entryability/SyncWorker.ets",
+        "type": "workScheduler",
+        "exported": false
       }
     ]
   }

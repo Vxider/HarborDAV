@@ -2195,6 +2195,14 @@ function contactValue(line) {
   if (name(line) === "TEL" && /^tel:/i.test(raw)) return raw.slice(4);
   return unescape(raw);
 }
+function inlinePhoto(line) {
+  if (!line) return "";
+  const body = cardValue(line).replace(/\s/g, "");
+  const raw = body.replace(/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw) || raw.length > 8 * 1024 * 1024) return "";
+  const type = raw.startsWith("/9j/") ? "jpeg" : raw.startsWith("iVBOR") ? "png" : raw.startsWith("R0lGOD") ? "gif" : raw.startsWith("UklGR") ? "webp" : "";
+  return type ? "data:image/" + type + ";base64," + raw : "";
+}
 function parsePerson(item) {
   const rows = lines(item.body);
   if (rows[0].toUpperCase() !== "BEGIN:VCARD" || rows[rows.length - 1].toUpperCase() !== "END:VCARD" || rows.filter((l) => /^(BEGIN|END):/i.test(l)).length !== 2 || /group/i.test(read(rows, "KIND") + read(rows, "X-ADDRESSBOOKSERVER-KIND")) || !["3.0", "4.0"].includes(read(rows, "VERSION")) || /ENCODING=QUOTED-PRINTABLE/i.test(item.body))
@@ -2213,6 +2221,10 @@ function parsePerson(item) {
       ["work", "工作"],
       ["home", "住宅"],
       ["internet", "邮箱"],
+      ["sms", "短信"],
+      ["iphone", "iPhone"],
+      ["pager", "寻呼机"],
+      ["fax", "传真"],
       ["voice", "电话"]
     ]);
     return known.get(plain.toLowerCase()) || plain;
@@ -2231,6 +2243,14 @@ function parsePerson(item) {
     family: unescape(structured[0]),
     given: unescape(structured[1] || ""),
     company: unescape(parts(field("ORG"))[0]),
+    job: unescape(field("TITLE")),
+    nickname: unescape(field("NICKNAME")),
+    note: unescape(field("NOTE")),
+    birthday: field("BDAY").replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3").replace(/^--(\d\d)(\d\d)$/, "--$1-$2"),
+    photo: inlinePhoto(find(rows, "PHOTO")),
+    addresses: rows.filter((l) => name(l) === "ADR").map((l) => parts(cardValue(l)).map(unescape)),
+    addressLabels: rows.filter((l) => name(l) === "ADR").map(label),
+    websites: rows.filter((l) => name(l) === "URL").map(contactValue),
     phones: tel.map(contactValue),
     emails: mail.map(contactValue),
     phoneLabels: tel.map(label),
@@ -2249,6 +2269,9 @@ function matchesPerson(person, query) {
     person.family + person.given,
     person.given + " " + person.family,
     person.company,
+    person.nickname,
+    person.job,
+    ...person.addresses.flat(),
     ...person.emails,
     ...person.phones
   ];
@@ -2263,9 +2286,17 @@ function personData(old, person, uuid) {
     person.given,
     person.company,
     ...person.phones,
-    ...person.emails
+    ...person.emails,
+    person.job,
+    person.birthday,
+    person.nickname,
+    ...person.websites,
+    ...person.addresses.flat(),
+    ...person.phoneLabels,
+    ...person.emailLabels,
+    ...person.addressLabels
   ];
-  if (!person.name.trim() || fields.some((s) => /[\r\n\0]/.test(s)) || !/^[a-zA-Z0-9-]+$/.test(uuid))
+  if (/[\0]/.test(person.note) || !person.name.trim() || fields.some((s) => /[\r\n\0]/.test(s)) || !/^[a-zA-Z0-9-]+$/.test(uuid))
     throw Error("请填写有效的姓名和联系方式");
   const prev = old ? parsePerson(old) : void 0;
   if (prev && (person.etag !== prev.etag || person.url !== prev.url))
@@ -2295,6 +2326,44 @@ function personData(old, person, uuid) {
     replace("ORG", values.join(";"));
   }
   const removed = /* @__PURE__ */ new Set();
+  const drop = (line) => {
+    const prefix = group(line);
+    if (prefix) removed.add(prefix);
+    rows.splice(rows.indexOf(line), 1);
+  };
+  for (const [key, next, before] of [
+    ["NOTE", person.note, prev?.note],
+    ["TITLE", person.job, prev?.job],
+    ["BDAY", person.birthday, prev?.birthday],
+    ["NICKNAME", person.nickname, prev?.nickname]
+  ]) {
+    if (next === (before || "")) continue;
+    const l = find(rows, key);
+    if (!next) {
+      if (l) drop(l);
+      continue;
+    }
+    if (key === "BDAY") {
+      if (!/^(?:\d{4}-|--)\d\d-\d\d$/.test(next)) throw Error("不支持的生日格式");
+      replace(
+        key,
+        read(rows, "VERSION") === "4.0" ? next.replace(/^(\d{4}|-)-(\d\d)-(\d\d)$/, "$1$2$3").replace(/^-(\d{4})$/, "--$1") : next
+      );
+    } else replace(key, escape(next));
+  }
+  const modifyRows = (key, values, previous) => {
+    const original = rows.filter((l) => name(l) === key);
+    original.forEach((line, i) => {
+      if (i >= values.length || key === "ADR" && !values[i]) drop(line);
+      else if (values[i] !== previous[i]) rows[rows.indexOf(line)] = header(line) + ":" + values[i];
+    });
+    for (let i = original.length; i < values.length; i++) {
+      rows.push(key + ":" + values[i]);
+    }
+  };
+  const addr = (a) => a.map(escape).join(";");
+  modifyRows("ADR", person.addresses.map(addr), prev?.addresses.map(addr) || []);
+  modifyRows("URL", person.websites, prev?.websites || []);
   const update = (key, values, def) => {
     let index = 0;
     for (let i = 0; i < rows.length; i++) {
@@ -2321,6 +2390,30 @@ function personData(old, person, uuid) {
     for (let i = rows.length - 1; i >= 0; i--)
       if (group(rows[i]) === prefix && name(rows[i]) === "X-ABLABEL") rows.splice(i, 1);
   }
+  let suffix = 0;
+  function applyLabels(key, labels, before, values) {
+    const entries = rows.filter((l) => name(l) === key);
+    let k = 0;
+    for (let i = 0; i < values.length; i++) {
+      if (!values[i]) continue;
+      const line = entries[k++];
+      if (!line || !labels[i] || labels[i] === before[i]) continue;
+      let prefix = group(line);
+      if (!prefix) {
+        do {
+          prefix = "item" + ++suffix;
+        } while (rows.some((row) => group(row) === prefix));
+        rows[rows.indexOf(line)] = prefix + "." + line;
+      }
+      const idx = rows.findIndex((l) => group(l) === prefix && name(l) === "X-ABLABEL");
+      const text = prefix + ".X-ABLabel:" + escape(labels[i]);
+      if (idx === -1) rows.push(text);
+      else rows[idx] = text;
+    }
+  }
+  applyLabels("TEL", person.phoneLabels, prev?.phoneLabels || [], person.phones);
+  applyLabels("EMAIL", person.emailLabels, prev?.emailLabels || [], person.emails);
+  applyLabels("ADR", person.addressLabels, prev?.addressLabels || [], person.addresses.map(addr));
   put(rows, "REV", stamp(Date.now()));
   return serialize([...rows, "END:VCARD"]);
 }
@@ -2442,6 +2535,197 @@ function eventData(old, event) {
     ]);
   }
   return serialize([...parts2.head, ...rows, ...parts2.alarms, ...parts2.tail]);
+}
+
+// src/cache.ts
+var Cache = class {
+  constructor(db) {
+    this.db = db;
+  }
+  read(scope, id) {
+    const chunks = this.db.values("SELECT payload FROM blocks WHERE scope=? AND id=? ORDER BY seq", [
+      scope,
+      id
+    ]);
+    return chunks.length ? chunks.join("") : void 0;
+  }
+  write(scope, id, raw) {
+    this.db.execute("DELETE FROM blocks WHERE scope=? AND id=?", [scope, id]);
+    let start = 0, seq = 0;
+    while (start < raw.length) {
+      let end = Math.min(start + 65536, raw.length);
+      if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end--;
+      this.db.execute("INSERT INTO blocks(scope,id,seq,payload) VALUES(?,?,?,?)", [
+        scope,
+        id,
+        String(seq++),
+        raw.slice(start, end)
+      ]);
+      start = end;
+    }
+  }
+  get(id) {
+    return this.read("state", id);
+  }
+  set(id, raw) {
+    this.db.atomic(() => this.write("state", id, raw));
+  }
+  drop(id) {
+    this.db.execute("DELETE FROM blocks WHERE scope='state' AND id=?", [id]);
+  }
+  scope(user, book) {
+    if (!user.trim() || !book.contacts) throw Error("缺少通讯录身份");
+    return JSON.stringify([user.trim().toLowerCase(), book.url]);
+  }
+  load(user, book) {
+    const scope = this.scope(user, book);
+    const ids = this.db.values("SELECT id FROM blocks WHERE scope=? AND seq=0", [scope]);
+    return ids.map((id) => {
+      const item = JSON.parse(this.read(scope, id));
+      if (item.url !== id || !id.startsWith(book.url) || !item.etag || !item.body)
+        throw Error("通讯录缓存校验失败");
+      return item;
+    });
+  }
+  replace(user, book, old, items) {
+    const scope = this.scope(user, book);
+    const versions = new Map(old.map((i) => [i.url, i.etag]));
+    this.db.atomic(() => {
+      for (const i of items) {
+        if (!i.url.startsWith(book.url) || !i.etag || !i.body) throw Error("拒绝跨账户缓存");
+        if (i.etag !== versions.get(i.url)) this.write(scope, i.url, JSON.stringify(i));
+        versions.delete(i.url);
+      }
+      for (const url of versions.keys())
+        this.db.execute("DELETE FROM blocks WHERE scope=? AND id=?", [scope, url]);
+      this.write("state", "contacts", JSON.stringify({ user, book, time: Date.now() }));
+    });
+  }
+  clearContacts() {
+    this.db.atomic(
+      () => this.db.execute(
+        "DELETE FROM blocks WHERE scope<>'state' OR id LIKE 'member:%' OR id LIKE 'pending:%' OR id IN ('contacts','background','group')",
+        []
+      )
+    );
+  }
+};
+
+// src/group.ts
+var GROUP_TITLE = "HarborDAV · iCloud";
+var comparable = (p) => ({ ...p, photo: "", url: "", etag: "" });
+var equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function patch(remote, base, edited) {
+  const out = { ...remote };
+  for (const field of ["name", "family", "given", "company", "nickname", "note", "birthday", "job"])
+    if (base[field] !== edited[field]) out[field] = edited[field];
+  for (const field of ["phones", "emails", "addresses"]) {
+    const labels = field === "phones" ? "phoneLabels" : field === "emails" ? "emailLabels" : "addressLabels";
+    if (equal(base[field], edited[field]) && equal(base[labels], edited[labels])) continue;
+    if (base[field].length !== remote[field].length) throw Error("系统名片未完整保留该字段，请手动核对");
+    const slots = base[field].map(() => -1);
+    const free = new Set(edited[field].map((_, i) => i));
+    for (const match of ["both", "value", "label", "any"]) {
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i] !== -1) continue;
+        for (const j of free) {
+          if ((match === "both" || match === "value") && !equal(base[field][i], edited[field][j])) continue;
+          if ((match === "both" || match === "label") && base[labels][i] !== edited[labels][j]) continue;
+          slots[i] = j;
+          free.delete(j);
+          break;
+        }
+      }
+    }
+    slots.push(...free);
+    out[labels] = slots.map(
+      (j, i) => j < 0 ? "" : i < base[field].length && edited[labels][j] === base[labels][i] ? remote[labels][i] : edited[labels][j]
+    );
+    if (field === "addresses") out.addresses = slots.map((j) => j < 0 ? [] : edited.addresses[j]);
+    else out[field] = slots.map((j) => j < 0 ? "" : edited[field][j]);
+  }
+  if (!equal(base.websites, edited.websites)) out.websites = edited.websites;
+  return out;
+}
+async function syncGroup(cache, user, book, people, device, writer) {
+  if (!book.contacts || book.readOnly || !device.groupId || !user.trim())
+    throw Error("请选择可写通讯录和专用分组");
+  const binding = JSON.stringify([user.toLowerCase().trim(), book.url, device.groupId]);
+  const owner = cache.get("group");
+  if (owner && owner !== binding) throw Error("分组已绑定其他账户或通讯录，请检查原绑定");
+  const members = await device.list();
+  const local = new Map(members.map((m) => [m.key, m]));
+  if (local.size !== members.length || members.some((m) => !m.key || m.id <= 0))
+    throw Error("系统联系人标识不唯一");
+  if (!owner) {
+    if (members.length) throw Error("首次绑定需要空分组，请先移出已有联系人");
+    cache.set("group", binding);
+  }
+  const counts = { pulled: 0, pushed: 0, missing: 0, conflicts: 0, skipped: 0 };
+  const seen = /* @__PURE__ */ new Set();
+  const linked = /* @__PURE__ */ new Set();
+  for (const person of people) {
+    if (!person.url.startsWith(book.url) || !person.etag || seen.has(person.url))
+      throw Error("异常的云端名片来源");
+    seen.add(person.url);
+    const key = "member:" + person.url;
+    const raw = cache.get(key);
+    const prior = raw ? JSON.parse(raw) : void 0;
+    const save = (m, etag) => {
+      if (!m.key || m.id <= 0 || linked.has(m.key)) throw Error("系统合并了联系人，已暂停");
+      cache.set(key, JSON.stringify({ id: m.id, key: m.key, etag, base: comparable(m.person) }));
+      linked.add(m.key);
+    };
+    if (!prior) {
+      if (!person.name && !person.family && !person.given && !person.company) {
+        counts.skipped++;
+        continue;
+      }
+      if (cache.get("pending:" + person.url)) {
+        counts.conflicts++;
+        continue;
+      }
+      cache.set("pending:" + person.url, "1");
+      const m = await device.add(person);
+      if (local.has(m.key)) throw Error("系统合并了联系人，已暂停");
+      save(m, person.etag);
+      cache.drop("pending:" + person.url);
+      counts.pulled++;
+      continue;
+    }
+    const current = local.get(prior.key);
+    if (!current || current.id !== prior.id) {
+      counts.missing++;
+      continue;
+    }
+    if (linked.has(current.key)) throw Error("多个映射指向同一系统联系人");
+    const changed = !equal(comparable(current.person), prior.base);
+    if (changed && prior.etag !== person.etag) {
+      counts.conflicts++;
+      continue;
+    }
+    if (changed) {
+      const latest = await device.read(current.key, current.id);
+      if (latest.key !== current.key || latest.id !== current.id || !equal(comparable(latest.person), comparable(current.person))) {
+        counts.conflicts++;
+        continue;
+      }
+      const update = patch(person, prior.base, current.person);
+      if (!update.name.trim()) {
+        counts.skipped++;
+        continue;
+      }
+      const tag = await writer.save(update, "mapped");
+      save(current, tag || "");
+      counts.pushed++;
+    } else if (prior.etag !== person.etag) {
+      const after = await device.update(current, person);
+      if (after.key !== current.key || after.id !== current.id) throw Error("联系人归属发生变化");
+      save(after, person.etag);
+      counts.pulled++;
+    } else linked.add(current.key);
+  }
+  return counts;
 }
 
 // src/index.ts
@@ -2704,17 +2988,18 @@ var Contacts = class {
     if (!book.contacts) throw Error("请选择独立的 iCloud 通讯录");
     this.dav = new Dav(wire);
   }
-  async refresh() {
-    const index = await this.dav.index(this.book);
-    const need = [...index.keys()].filter((u) => index.get(u) !== this.cache.get(u)?.etag);
+  items() {
+    return Array.from(this.cache.values());
+  }
+  restore(items) {
     const next = /* @__PURE__ */ new Map();
-    const fresh = await this.dav.fetch(this.book, need);
-    for (const i of fresh) next.set(i.url, i);
+    for (const item of items) {
+      if (!item.url.startsWith(this.book.url) || next.has(item.url)) throw Error("通讯录缓存归属不匹配");
+      next.set(item.url, item);
+    }
     const people = [];
     let skipped = 0;
-    for (const url of index.keys()) {
-      const item = next.get(url) || this.cache.get(url);
-      next.set(url, item);
+    for (const item of items) {
       try {
         people.push(parsePerson(item));
       } catch {
@@ -2724,19 +3009,30 @@ var Contacts = class {
     this.cache = next;
     return { people: people.sort((a, b) => a.name.localeCompare(b.name)), skipped };
   }
+  async refresh() {
+    const index = await this.dav.index(this.book);
+    const need = [...index.keys()].filter((u) => index.get(u) !== this.cache.get(u)?.etag);
+    const next = /* @__PURE__ */ new Map();
+    const fresh = await this.dav.fetch(this.book, need);
+    for (const i of fresh) next.set(i.url, i);
+    return this.restore([...index.keys()].map((url) => next.get(url) || this.cache.get(url)));
+  }
   async save(person, uuid) {
     const old = this.cache.get(person.url);
     if (person.url && !old || !/^[a-zA-Z0-9-]+$/.test(uuid)) throw Error("请刷新当前通讯录");
     const url = old?.url || this.book.url + uuid + ".vcf";
     const body = personData(old, person, uuid);
+    let tag = "";
     try {
-      await this.dav.write(this.book, url, old?.etag || "*", body);
+      tag = await this.dav.write(this.book, url, old?.etag || "*", body);
     } catch (failure) {
       if (old || this.book.readOnly) throw failure;
       const observed = await this.dav.fetch(this.book, [url]).catch(() => []);
       if (!observed.length || !confirmsCreation(observed[0].body, body)) throw failure;
+      tag = observed[0].etag;
     }
     this.cache.delete(url);
+    return tag;
   }
   async remove(url, etag) {
     const old = this.cache.get(url);
@@ -2746,9 +3042,11 @@ var Contacts = class {
   }
 };
 export {
+  Cache,
   CalendarSync,
   Contacts,
   Dav,
+  GROUP_TITLE,
   accountKey,
   eventData,
   matchesPerson,
@@ -2756,6 +3054,7 @@ export {
   parseEvent,
   parsePerson,
   personData,
+  syncGroup,
   titleFor
 };
 /*! Bundled license information:

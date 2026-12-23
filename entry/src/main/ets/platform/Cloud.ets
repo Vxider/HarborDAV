@@ -10,6 +10,8 @@ export interface Login {
   china: boolean
   calendarUrl?: string
   contactUrl?: string
+  groupUrl?: string
+  background?: boolean
 }
 
 function aliasMap(): asset.AssetMap {
@@ -21,7 +23,7 @@ function aliasMap(): asset.AssetMap {
 export async function remember(login: Login): Promise<void> {
   const record = aliasMap()
   record.set(asset.Tag.SECRET, util.TextEncoder.create().encodeInto(JSON.stringify(login)))
-  record.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_UNLOCKED)
+  record.set(asset.Tag.ACCESSIBILITY, login.background ? asset.Accessibility.DEVICE_FIRST_UNLOCKED : asset.Accessibility.DEVICE_UNLOCKED)
   record.set(asset.Tag.SYNC_TYPE, asset.SyncType.NEVER)
   record.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE)
   await asset.add(record)
@@ -59,12 +61,23 @@ function header(headers: Object, field: string): string {
 
 export class AppleWire implements Transport {
   private auth: string
+  private stopped: boolean = false
+  private request?: http.HttpRequest
+  cancel(): void {
+    this.stopped = true
+    this.request?.destroy()
+    this.request = undefined
+  }
+  ensureActive(): void {
+    if (this.stopped) throw new Error('同步已停止')
+  }
   constructor(login: Login) {
     const bytes = util.TextEncoder.create().encodeInto(login.user + ':' + login.password)
     this.auth = 'Basic ' + new util.Base64Helper().encodeToStringSync(bytes)
   }
 
   async send(url: string, method: string, depth: string, body: string, match: string, mime: string): Promise<Reply> {
+    this.ensureActive()
     const headers: Record<string,string> = { 'Authorization': this.auth, 'Accept': '*/*' }
     if (depth) headers['Depth'] = depth
     if (match) headers[match === '*' ? 'If-None-Match' : 'If-Match'] = match
@@ -76,6 +89,7 @@ export class AppleWire implements Transport {
     }
     if (body) options.extraData = body
     const client = http.createHttp()
+    this.request = client
     let redirect = ''
     client.on('headersReceive', (h: Object) => { redirect = header(h, 'location') })
     try {
@@ -89,7 +103,8 @@ export class AppleWire implements Transport {
       }
       throw new Error('连接 iCloud 失败，网络错误 ' + code)
     } finally {
-      client.destroy()
+      if (this.request) client.destroy()
+      this.request = undefined
     }
   }
 }

@@ -1,5 +1,7 @@
-import type { NativeCalendar, StateStore, Book, Snapshot, Person, AddressBook, Report, Transport } from './model';
+import type { NativeCalendar, StateStore, Book, Snapshot, Item, Person, AddressBook, Report, Transport } from './model';
 export * from './model';
+export * from './cache';
+export * from './group';
 export { Dav } from './dav';
 export { parseEvent, eventData, parsePerson, personData, matchesPerson } from './formats';
 export declare function accountKey(user: string, book: Book): string;
@@ -21,7 +23,9 @@ export declare class Contacts {
     private cache;
     private dav;
     constructor(book: Book, wire: Transport);
+    items(): Item[];
+    restore(items: Item[]): AddressBook;
     refresh(): Promise<AddressBook>;
-    save(person: Person, uuid: string): Promise<void>;
+    save(person: Person, uuid: string): Promise<string>;
     remove(url: string, etag: string): Promise<void>;
 }

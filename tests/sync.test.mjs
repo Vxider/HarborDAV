@@ -303,14 +303,16 @@ test('isolated contact CRUD and stale etag protection', async () => {
   assert.equal((await contacts.refresh()).people.length, 1)
   assert.throws(() => new Contacts(book, wire))
 })
-test('contact permissions restricted to explicitly enabled read-only probe; no default calendar access', () => {
+test('contact permissions follow the selected build mode; no default calendar access', () => {
   const manifest = JSON.parse(readFileSync('entry/src/main/module.json5'))
-  const probe = readFileSync('entry/src/main/ets/platform/Mode.ets', 'utf8').includes(
+  const config=readFileSync('entry/src/main/ets/platform/Mode.ets','utf8')
+  const group=config.includes('CONTACT_GROUP: boolean = true')
+  const probe = config.includes(
     'CONTACT_PROBE: boolean = true'
   )
   assert.deepEqual(
     manifest.module.requestPermissions.map((p) => p.name).filter((p) => p.includes('CONTACT')),
-    probe ? ['ohos.permission.READ_CONTACTS'] : []
+    group ? ['ohos.permission.READ_CONTACTS','ohos.permission.WRITE_CONTACTS'] : probe ? ['ohos.permission.READ_CONTACTS'] : []
   )
   const source = readFileSync('entry/src/main/ets/platform/Calendar.ets', 'utf8')
   assert.doesNotMatch(source, /\.getCalendar\(|CalendarType\.LOCAL|\.deleteCalendar\(/)

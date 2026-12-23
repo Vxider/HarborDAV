@@ -1,8 +1,8 @@
 import { calendarManager } from '@kit.CalendarKit'
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit'
-import { fileIo as fs } from '@kit.CoreFileKit'
+import { openVault } from './Vault'
 import { util } from '@kit.ArkTS'
-import { Appointment, Binding, NativeCalendar, Book, StateStore, Snapshot, accountKey, titleFor, newSnapshot } from '../core/index'
+import { Cache, Appointment, Binding, NativeCalendar, Book, StateStore, Snapshot, accountKey, titleFor, newSnapshot } from '../core/index'
 import { FULL_CALENDAR } from './Mode'
 
 const frequencies: string[] = ['YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY']
@@ -87,27 +87,18 @@ class IsolatedCalendar implements NativeCalendar {
 }
 
 export class Ledger implements StateStore {
-  private path: string
-  constructor(dir: string, id: number) {
-    this.path = dir + '/cal-' + id + '.json'
+  private cache: Cache
+  private key: string
+  constructor(cache: Cache, id: number) {
+    this.cache = cache
+    this.key = 'legacy:cal-' + id + '.json'
   }
   load(): Snapshot | undefined {
-    if (!fs.accessSync(this.path)) return undefined
-    return JSON.parse(fs.readTextSync(this.path)) as Snapshot
+    const data = this.cache.get(this.key)
+    return data ? JSON.parse(data) as Snapshot : undefined
   }
   uuid(): string { return util.generateRandomUUID() }
-  save(state: Snapshot): void {
-    const temp = this.path + '.tmp'
-    const f = fs.openSync(temp, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY)
-    try {
-      const bytes = util.TextEncoder.create().encodeInto(JSON.stringify(state))
-      if (fs.writeSync(f.fd, bytes.buffer as ArrayBuffer) !== bytes.byteLength) throw new Error('无法保存完整同步记录')
-      fs.fsyncSync(f.fd)
-    } finally {
-      fs.closeSync(f)
-    }
-    fs.renameSync(temp, this.path)
-  }
+  save(state: Snapshot): void { this.cache.set(this.key, JSON.stringify(state)) }
 }
 
 export interface Session {
@@ -116,14 +107,22 @@ export interface Session {
   state: Snapshot
 }
 
-export async function openCalendar(ctx: common.UIAbilityContext, user: string, book: Book): Promise<Session> {
+export async function openCalendar(ctx: common.Context, user: string, book: Book, background: boolean = false): Promise<Session> {
   if (book.contacts || book.readOnly) throw new Error('仅能绑定可写的日历')
   const required: Permissions[] = FULL_CALENDAR ?
     ['ohos.permission.READ_WHOLE_CALENDAR', 'ohos.permission.WRITE_WHOLE_CALENDAR'] :
     ['ohos.permission.READ_CALENDAR', 'ohos.permission.WRITE_CALENDAR']
-  const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx, required)
-  if (result.authResults.length !== required.length || result.authResults.some((n: number) => n !== 0)) {
-    throw new Error('缺少日历读写授权，未同步')
+  if (background) {
+    for (const p of required) {
+      if (abilityAccessCtrl.createAtManager().checkAccessTokenSync(ctx.applicationInfo.accessTokenId, p) !== 0) {
+        throw new Error('后台日历权限不足')
+      }
+    }
+  } else {
+    const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx as common.UIAbilityContext, required)
+    if (result.authResults.length !== required.length || result.authResults.some((n: number) => n !== 0)) {
+      throw new Error('缺少日历读写授权，未同步')
+    }
   }
   const key = accountKey(user, book)
   const manager = calendarManager.getCalendarManager(ctx)
@@ -135,9 +134,10 @@ export async function openCalendar(ctx: common.UIAbilityContext, user: string, b
   const account: calendarManager.CalendarAccount = {
     name: key, type: calendarManager.CalendarType.CALDAV, displayName: titleFor(book)
   }
+  if (background && !matches.length) throw new Error('请先在前台启用日历')
   const target = matches.length === 1 ? matches[0] : await manager.createCalendar(account)
   const calendar = new IsolatedCalendar(target, key)
-  const store = new Ledger(ctx.filesDir, target.id)
+  const store = new Ledger(await openVault(ctx), target.id)
   let state = store.load()
   if (!state) {
     if ((await calendar.list()).length > 0) throw new Error('已有日程但缺少映射，为避免混入未执行同步')

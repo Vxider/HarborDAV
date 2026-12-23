@@ -14,6 +14,8 @@ import type {
   Transport
 } from './model'
 export * from './model'
+export * from './cache'
+export * from './group'
 export { Dav } from './dav'
 export { parseEvent, eventData, parsePerson, personData, matchesPerson } from './formats'
 
@@ -318,17 +320,18 @@ export class Contacts {
     if (!book.contacts) throw Error('请选择独立的 iCloud 通讯录')
     this.dav = new Dav(wire)
   }
-  async refresh(): Promise<AddressBook> {
-    const index = await this.dav.index(this.book)
-    const need = [...index.keys()].filter((u) => index.get(u) !== this.cache.get(u)?.etag)
+  items(): Item[] {
+    return Array.from(this.cache.values())
+  }
+  restore(items: Item[]): AddressBook {
     const next = new Map<string, Item>()
-    const fresh = await this.dav.fetch(this.book, need)
-    for (const i of fresh) next.set(i.url, i)
+    for (const item of items) {
+      if (!item.url.startsWith(this.book.url) || next.has(item.url)) throw Error('通讯录缓存归属不匹配')
+      next.set(item.url, item)
+    }
     const people: Person[] = []
     let skipped = 0
-    for (const url of index.keys()) {
-      const item = next.get(url) || this.cache.get(url)!
-      next.set(url, item)
+    for (const item of items) {
       try {
         people.push(parsePerson(item))
       } catch {
@@ -338,20 +341,31 @@ export class Contacts {
     this.cache = next
     return { people: people.sort((a, b) => a.name.localeCompare(b.name)), skipped }
   }
-  async save(person: Person, uuid: string): Promise<void> {
+  async refresh(): Promise<AddressBook> {
+    const index = await this.dav.index(this.book)
+    const need = [...index.keys()].filter((u) => index.get(u) !== this.cache.get(u)?.etag)
+    const next = new Map<string, Item>()
+    const fresh = await this.dav.fetch(this.book, need)
+    for (const i of fresh) next.set(i.url, i)
+    return this.restore([...index.keys()].map((url) => next.get(url) || this.cache.get(url)!))
+  }
+  async save(person: Person, uuid: string): Promise<string> {
     const old = this.cache.get(person.url)
     if ((person.url && !old) || !/^[a-zA-Z0-9-]+$/.test(uuid)) throw Error('请刷新当前通讯录')
     const url = old?.url || this.book.url + uuid + '.vcf'
     const body = personData(old, person, uuid)
+    let tag = ''
     try {
-      await this.dav.write(this.book, url, old?.etag || '*', body)
+      tag = await this.dav.write(this.book, url, old?.etag || '*', body)
     } catch (failure) {
       if (old || this.book.readOnly) throw failure
       // Do not issue another PUT or accept an unrelated card at the same URL.
       const observed = await this.dav.fetch(this.book, [url]).catch(() => [])
       if (!observed.length || !confirmsCreation(observed[0].body, body)) throw failure
+      tag = observed[0].etag
     }
     this.cache.delete(url)
+    return tag
   }
   async remove(url: string, etag: string): Promise<void> {
     const old = this.cache.get(url)

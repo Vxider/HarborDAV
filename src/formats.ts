@@ -73,6 +73,22 @@ function contactValue(line: string) {
   return unescape(raw)
 }
 
+function inlinePhoto(line: string): string {
+  if (!line) return ''
+  const body = cardValue(line).replace(/\s/g, '')
+  const raw = body.replace(/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i, '')
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw) || raw.length > 8 * 1024 * 1024) return ''
+  const type = raw.startsWith('/9j/')
+    ? 'jpeg'
+    : raw.startsWith('iVBOR')
+      ? 'png'
+      : raw.startsWith('R0lGOD')
+        ? 'gif'
+        : raw.startsWith('UklGR')
+          ? 'webp'
+          : ''
+  return type ? 'data:image/' + type + ';base64,' + raw : ''
+}
 export function parsePerson(item: Item): Person {
   const rows = lines(item.body)
   if (
@@ -98,6 +114,10 @@ export function parsePerson(item: Item): Person {
       ['work', '工作'],
       ['home', '住宅'],
       ['internet', '邮箱'],
+      ['sms', '短信'],
+      ['iphone', 'iPhone'],
+      ['pager', '寻呼机'],
+      ['fax', '传真'],
       ['voice', '电话']
     ])
     return known.get(plain.toLowerCase()) || plain
@@ -116,6 +136,16 @@ export function parsePerson(item: Item): Person {
     family: unescape(structured[0]),
     given: unescape(structured[1] || ''),
     company: unescape(parts(field('ORG'))[0]),
+    job: unescape(field('TITLE')),
+    nickname: unescape(field('NICKNAME')),
+    note: unescape(field('NOTE')),
+    birthday: field('BDAY')
+      .replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+      .replace(/^--(\d\d)(\d\d)$/, '--$1-$2'),
+    photo: inlinePhoto(find(rows, 'PHOTO')),
+    addresses: rows.filter((l) => name(l) === 'ADR').map((l) => parts(cardValue(l)).map(unescape)),
+    addressLabels: rows.filter((l) => name(l) === 'ADR').map(label),
+    websites: rows.filter((l) => name(l) === 'URL').map(contactValue),
     phones: tel.map(contactValue),
     emails: mail.map(contactValue),
     phoneLabels: tel.map(label),
@@ -140,6 +170,9 @@ export function matchesPerson(person: Person, query: string): boolean {
     person.family + person.given,
     person.given + ' ' + person.family,
     person.company,
+    person.nickname,
+    person.job,
+    ...person.addresses.flat(),
     ...person.emails,
     ...person.phones
   ]
@@ -157,9 +190,22 @@ export function personData(old: Item | undefined, person: Person, uuid: string):
     person.given,
     person.company,
     ...person.phones,
-    ...person.emails
+    ...person.emails,
+    person.job,
+    person.birthday,
+    person.nickname,
+    ...person.websites,
+    ...person.addresses.flat(),
+    ...person.phoneLabels,
+    ...person.emailLabels,
+    ...person.addressLabels
   ]
-  if (!person.name.trim() || fields.some((s) => /[\r\n\0]/.test(s)) || !/^[a-zA-Z0-9-]+$/.test(uuid))
+  if (
+    /[\0]/.test(person.note) ||
+    !person.name.trim() ||
+    fields.some((s) => /[\r\n\0]/.test(s)) ||
+    !/^[a-zA-Z0-9-]+$/.test(uuid)
+  )
     throw Error('请填写有效的姓名和联系方式')
   const prev = old ? parsePerson(old) : undefined
   if (prev && (person.etag !== prev.etag || person.url !== prev.url))
@@ -195,6 +241,47 @@ export function personData(old: Item | undefined, person: Person, uuid: string):
   }
   // Empty slots remove just that occurrence. Never slide another value into its label.
   const removed = new Set<string>()
+  const drop = (line: string) => {
+    const prefix = group(line)
+    if (prefix) removed.add(prefix)
+    rows.splice(rows.indexOf(line), 1)
+  }
+  for (const [key, next, before] of [
+    ['NOTE', person.note, prev?.note],
+    ['TITLE', person.job, prev?.job],
+    ['BDAY', person.birthday, prev?.birthday],
+    ['NICKNAME', person.nickname, prev?.nickname]
+  ] as const) {
+    if (next === (before || '')) continue
+    const l = find(rows, key)
+    if (!next) {
+      if (l) drop(l)
+      continue
+    }
+    if (key === 'BDAY') {
+      if (!/^(?:\d{4}-|--)\d\d-\d\d$/.test(next)) throw Error('不支持的生日格式')
+      replace(
+        key,
+        read(rows, 'VERSION') === '4.0'
+          ? next.replace(/^(\d{4}|-)-(\d\d)-(\d\d)$/, '$1$2$3').replace(/^-(\d{4})$/, '--$1')
+          : next
+      )
+    } else replace(key, escape(next))
+  }
+  const modifyRows = (key: string, values: string[], previous: string[]) => {
+    const original = rows.filter((l) => name(l) === key)
+    original.forEach((line, i) => {
+      if (i >= values.length || (key === 'ADR' && !values[i])) drop(line)
+      else if (values[i] !== previous[i]) rows[rows.indexOf(line)] = header(line) + ':' + values[i]
+    })
+    for (let i = original.length; i < values.length; i++) {
+      rows.push(key + ':' + values[i])
+    }
+  }
+  const addr = (a: string[]) => a.map(escape).join(';')
+  modifyRows('ADR', person.addresses.map(addr), prev?.addresses.map(addr) || [])
+  modifyRows('URL', person.websites, prev?.websites || [])
+
   const update = (key: string, values: string[], def: string) => {
     let index = 0
     for (let i = 0; i < rows.length; i++) {
@@ -221,6 +308,30 @@ export function personData(old: Item | undefined, person: Person, uuid: string):
     for (let i = rows.length - 1; i >= 0; i--)
       if (group(rows[i]) === prefix && name(rows[i]) === 'X-ABLABEL') rows.splice(i, 1)
   }
+  let suffix = 0
+  function applyLabels(key: string, labels: string[], before: string[], values: string[]) {
+    const entries = rows.filter((l) => name(l) === key)
+    let k = 0
+    for (let i = 0; i < values.length; i++) {
+      if (!values[i]) continue
+      const line = entries[k++]
+      if (!line || !labels[i] || labels[i] === before[i]) continue
+      let prefix = group(line)
+      if (!prefix) {
+        do {
+          prefix = 'item' + ++suffix
+        } while (rows.some((row) => group(row) === prefix))
+        rows[rows.indexOf(line)] = prefix + '.' + line
+      }
+      const idx = rows.findIndex((l) => group(l) === prefix && name(l) === 'X-ABLABEL')
+      const text = prefix + '.X-ABLabel:' + escape(labels[i])
+      if (idx === -1) rows.push(text)
+      else rows[idx] = text
+    }
+  }
+  applyLabels('TEL', person.phoneLabels, prev?.phoneLabels || [], person.phones)
+  applyLabels('EMAIL', person.emailLabels, prev?.emailLabels || [], person.emails)
+  applyLabels('ADR', person.addressLabels, prev?.addressLabels || [], person.addresses.map(addr))
   put(rows, 'REV', stamp(Date.now()))
   return serialize([...rows, 'END:VCARD'])
 }

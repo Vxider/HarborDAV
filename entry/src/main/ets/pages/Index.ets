@@ -1,10 +1,12 @@
 import { inspectSources } from '../platform/Sources'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
-import { Book, CalendarSync, Contacts, Dav, Person, Link, titleFor, matchesPerson } from '../core/index'
+import { Book, CalendarSync, Dav, Person, Link, titleFor, matchesPerson } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
 import { openCalendar, Session } from '../platform/Calendar'
-import { FULL_CALENDAR, CONTACT_PROBE } from '../platform/Mode'
+import { exclusive, openVault } from '../platform/Vault'
+import { schedule, refreshContacts, cached, CachedBook } from '../platform/Refresh'
+import { FULL_CALENDAR, CONTACT_PROBE, CONTACT_GROUP } from '../platform/Mode'
 
 const ink = '#11364A'
 const teal = '#08766B'
@@ -29,19 +31,14 @@ struct Index {
   @State people: Person[] = []
   @State search: string = ''
   @State contactsTitle: string = ''
-  @State writable: boolean = false
-  @State editing: boolean = false
-  @State fullName: string = ''
-  @State family: string = ''
-  @State given: string = ''
-  @State company: string = ''
-  @State phones: string[] = []
-  @State emails: string[] = []
-  @State phoneLabels: string[] = []
-  @State emailLabels: string[] = []
+  @State viewing: boolean = false
+  @State selected?: Person
   @State sources: string = ''
-  private version: string = ''
-  @State editUrl: string = ''
+  @State autoSync: boolean = false
+  @State backgroundStatus: string = ''
+  @State contactStatus: string = ''
+  @State groupUrl: string = ''
+  @State online: boolean = false
   @State deletion: string = ''
   @State adding: boolean = false
   @State eventTitle: string = ''
@@ -51,7 +48,6 @@ struct Index {
   @State page: number = 0
   private account?: Login
   private wire?: AppleWire
-  private contacts?: Contacts
   private current?: Book
   private activeAddress?: Book
   private session?: Session
@@ -64,15 +60,35 @@ struct Index {
       if (login) {
         this.user = login.user
         this.china = login.china
+        this.account = login
+        this.wire = new AppleWire(login)
+        this.connected = true
+        this.groupUrl = login.groupUrl ?? ''
+        this.autoSync = !!login.background
+        const cache = await openVault(this.ctx())
+        const saved = cache.get('contacts')
+        if (saved && login.contactUrl) {
+          const info = JSON.parse(saved) as CachedBook
+          if (info.user === login.user && info.book.url === login.contactUrl) {
+            this.useCache(info.book, login)
+            this.people = cached(cache,login,info.book).people
+            this.contactStatus = '加密缓存 · ' + new Date(info.time).toLocaleString()
+          }
+        }
+        if (login.background) {
+          try { await schedule(this.ctx(), true) }
+          catch (e) { this.backgroundStatus = '后台调度注册失败，请重新开启' }
+        }
         await this.connect(login, false)
       }
     })
   }
 
   onPageShow(): void {
-    if (this.connected && !this.busy && !this.editing && !this.adding && !this.deletion && Date.now() - this.last > 30000) {
+    if (this.connected && !this.busy && !this.viewing && !this.adding && !this.deletion && Date.now() - this.last > 30000) {
       this.task(async () => {
-        await this.refreshSelected(this.current, this.activeAddress)
+        if (!this.online && this.account) await this.connect(this.account, false)
+        else await this.refreshSelected(this.current, this.activeAddress)
       })
     }
   }
@@ -83,7 +99,11 @@ struct Index {
     this.error = false
     this.notice = ''
     try {
-      await action()
+      await exclusive(this.ctx(), async () => {
+        const cache = await openVault(this.ctx())
+        this.backgroundStatus = cache.get('background') ?? ''
+        await action()
+      })
       this.last = Date.now()
     } catch (e) {
       this.error = true
@@ -98,6 +118,7 @@ struct Index {
         !/^[a-zA-Z]{4}(-?[a-zA-Z]{4}){3}$/.test(login.password)) {
       throw new Error('请输入 Apple 账户邮箱和 16 位 App 专用密码。请勿输入账户主密码。')
     }
+    this.online = false
     this.calendars = []
     this.addresses = []
     const wire = new AppleWire(login)
@@ -111,6 +132,7 @@ struct Index {
     if (!this.calendars.length && !this.addresses.length) throw new Error(calendarError + '\n' + addressError)
     if (save) await remember(login)
     this.password = ''
+    this.online = true
     this.account = login
     this.wire = wire
     this.connected = true
@@ -170,6 +192,9 @@ struct Index {
 
   private async addEvent(): Promise<void> {
     if (!this.sync || !this.session || !this.current) return
+    if (JSON.stringify(this.session.store.load()) !== JSON.stringify(this.session.state)) {
+      throw new Error('日历已更新，请先重新同步并核对日程')
+    }
     await this.sync.create(this.session.state, this.eventTitle, this.eventTime, Number(this.duration), this.draftId)
     this.adding = false
     await this.syncBook(this.current)
@@ -178,75 +203,95 @@ struct Index {
   private async deleteDay(url: string): Promise<void> {
     if (!this.sync || !this.session) return
     this.deletion = ''
+    if (JSON.stringify(this.session.store.load()) !== JSON.stringify(this.session.state)) {
+      throw new Error('日历已更新，请先重新同步并核对日程')
+    }
     await this.sync.confirmDeletion(this.session.state, url)
     this.pending = this.session.state.pending.slice()
     this.notice = '已从 iCloud 删除该日程'
   }
 
-  private async openPeople(book: Book): Promise<void> {
-    if (!this.wire || !this.account) return
-    if (book.url !== this.activeAddress?.url) {
-      this.contacts = new Contacts(book, this.wire)
-      this.activeAddress = book
-      this.contactsTitle = book.title
-      this.people = []
-      this.search = ''
-      this.writable = !book.readOnly
-      this.editing = false
-    }
-    await this.readPeople()
-    if (this.account.contactUrl !== book.url) {
-      this.account.contactUrl = book.url
-      await remember(this.account)
-    }
+  private ctx(): common.UIAbilityContext {
+    return this.getUIContext().getHostContext() as common.UIAbilityContext
   }
 
-  private async readPeople(): Promise<void> {
-    if (!this.contacts) return
-    const result = await this.contacts.refresh()
-    this.people = result.people
-    this.notice = '已读取 ' + this.people.length + ' 位联系人，跳过 ' + result.skipped + ' 条群组或不支持的名片'
+  private useCache(book: Book, login: Login): void {
+    this.activeAddress = book
+    this.contactsTitle = book.title
+    this.groupUrl = login.groupUrl ?? ''
+    this.search = ''
     this.page = 0
   }
 
-  private edit(p?: Person): void {
-    this.draftId = util.generateRandomUUID()
-    this.editUrl = p?.url ?? ''
-    this.fullName = p?.name ?? ''
-    this.family = p?.family ?? ''
-    this.given = p?.given ?? ''
-    this.company = p?.company ?? ''
-    this.version = p?.etag ?? ''
-    this.phones = p?.phones.length ? p.phones.slice() : ['']
-    this.emails = p?.emails.length ? p.emails.slice() : ['']
-    this.phoneLabels = p?.phoneLabels.slice() ?? []
-    this.emailLabels = p?.emailLabels.slice() ?? []
-    this.deletion = ''
-    this.editing = true
+  private async openPeople(book: Book, bind: boolean = false): Promise<void> {
+    if (!this.wire || !this.account) return
+    if (this.account.groupUrl && this.account.groupUrl !== book.url) {
+      throw new Error('其他通讯录正在同步到系统分组，请先暂停分组同步')
+    }
+    const cache = await openVault(this.ctx())
+    if (book.url !== this.activeAddress?.url) {
+      this.useCache(book, this.account)
+      this.people = cached(cache, this.account, book).people
+      this.contactStatus = this.people.length ? '正在显示加密缓存' : '首次同步'
+    }
+    try {
+      const result = await refreshContacts(this.ctx(), this.account, book, this.wire, bind)
+      this.people = result.data.people
+      this.contactStatus = result.status + ' · ' + new Date().toLocaleString() + ' · 跳过名片 ' + result.data.skipped
+    } catch (e) {
+      this.people = cached(cache, this.account, book).people
+      this.page = 0
+      this.contactStatus = '同步未完成，当前显示加密缓存'
+      throw new Error((e as Error).message || '请检查网络及通讯录权限')
+    }
+    this.page = 0
+    if (this.account.contactUrl !== book.url || bind) {
+      this.account.contactUrl = book.url
+      if (bind) this.account.groupUrl = book.url
+      await remember(this.account)
+      this.groupUrl = this.account.groupUrl ?? ''
+    }
   }
 
-  private async submit(remove: boolean): Promise<void> {
-    if (!this.contacts || !this.writable) return
-    const p: Person = {
-      url: this.editUrl, etag: this.version, name: this.fullName.trim() || this.family.trim() + this.given.trim(),
-      family: this.family.trim(), given: this.given.trim(), company: this.company.trim(),
-      phones: this.phones.map((v: string) => v.trim()), emails: this.emails.map((v: string) => v.trim()),
-      phoneLabels: this.phoneLabels, emailLabels: this.emailLabels
+  private async switchGroup(): Promise<void> {
+    if (!this.account || !this.activeAddress) return
+    if (this.groupUrl) {
+      this.account.groupUrl = ''
+      await remember(this.account)
+      this.groupUrl = ''
+      this.contactStatus = '系统分组已暂停，保留现有联系人及映射'
+    } else {
+      await this.openPeople(this.activeAddress,true)
     }
-    this.deletion = ''
-    if (remove) await this.contacts.remove(p.url, p.etag)
-    else await this.contacts.save(p, this.draftId)
-    this.editing = false
-    this.people = this.people.filter((v: Person) => v.url !== p.url)
-    try { await this.readPeople() }
-    catch (e) { throw new Error('iCloud 已确认提交，列表刷新失败。请点「打开或刷新」，无需重复提交。') }
+  }
+
+  private async switchBackground(): Promise<void> {
+    if (!this.account) return
+    const enabled = !this.autoSync
+    await schedule(this.ctx(), enabled)
+    this.account.background = enabled
+    try { await remember(this.account) }
+    catch (e) {
+      this.account.background = !enabled
+      await schedule(this.ctx(), !enabled)
+      throw new Error('无法更新安全存储，后台设置未保存')
+    }
+    this.autoSync = enabled
   }
 
   private async disconnect(): Promise<void> {
+    if (this.autoSync) await schedule(this.ctx(), false)
+    const cache = await openVault(this.ctx())
     await forget()
+    cache.clearContacts()
+    this.autoSync = false
+    this.online = false
+    this.groupUrl = ''
+    this.backgroundStatus = ''
+    this.contactStatus = ''
+    this.selected = undefined
     this.wire = undefined
     this.account = undefined
-    this.contacts = undefined
     this.current = undefined
     this.activeAddress = undefined
     this.sync = undefined
@@ -262,23 +307,13 @@ struct Index {
     this.password = ''
     this.eventTitle = ''
     this.eventTime = ''
-    this.editUrl = ''
     this.draftId = ''
     this.search = ''
-    this.fullName = ''
-    this.phones = []
-    this.emails = []
-    this.phoneLabels = []
-    this.emailLabels = []
-    this.family = ''
-    this.given = ''
-    this.company = ''
     this.sources = ''
-    this.version = ''
     this.deletion = ''
-    this.editing = false
+    this.viewing = false
     this.connected = false
-    this.notice = '已移除登录凭据。系统中的独立日历与同步记录保留。'
+    this.notice = '凭据和联系人缓存已移除。系统分组联系人、独立日历及日历映射保留。'
   }
 
   private filtered(): Person[] {
@@ -354,14 +389,18 @@ struct Index {
   @Builder
   personRow(p:Person) {
     Row({space:12}) {
-      Text(p.name.slice(0,1) || '·').fontColor(teal).fontSize(18).width(42).height(42)
-        .textAlign(TextAlign.Center).backgroundColor('#E1F3EF').borderRadius(21)
+      if (p.photo) {
+        Image(p.photo).width(42).height(42).borderRadius(21).objectFit(ImageFit.Cover).syncLoad(false)
+      } else {
+        Text(p.name.slice(0,1) || '·').fontColor(teal).fontSize(18).width(42).height(42)
+          .textAlign(TextAlign.Center).backgroundColor('#E1F3EF').borderRadius(21)
+      }
       Column({space:3}) {
         Text(p.name || '未命名').fontColor(ink).fontWeight(FontWeight.Medium)
         Text(p.phones[0] || p.emails[0] || p.company).fontSize(13).fontColor(muted)
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Text('›').fontColor(muted).fontSize(24)
-    }.width('100%').onClick(() => { this.edit(p) })
+    }.width('100%').onClick(() => { this.selected = p; this.viewing = true })
   }
 
   @Builder
@@ -390,22 +429,29 @@ struct Index {
   @Builder
   contactsPanel() {
     Column({space:14}) {
-      this.heading('独立通讯录', '联系人只在此应用内显示，保存时直接更新 iCloud。')
+      this.heading('iCloud 通讯录', '此处只读。开启分组后，请在系统联系人中编辑已同步的名片。')
       ForEach(this.addresses,(book:Book) => {
         this.addressRow(book)
       },(book:Book) => book.url)
       if (this.contactsTitle.length > 0) {
         Row() {
           Text(this.contactsTitle + ' · ' + this.people.length).layoutWeight(1).fontColor(muted)
-          if (this.writable) {
-            Button('＋ 新建').backgroundColor(teal).onClick(() => { this.edit() })
-          }
+          Button('立即同步').fontSize(14).backgroundColor(teal)
+            .onClick(() => { this.task(async () => { if (this.activeAddress) await this.openPeople(this.activeAddress) }) })
         }.width('100%')
+        Text(this.contactStatus).fontSize(13).fontColor(muted)
+        if (CONTACT_GROUP) {
+          Text('首次启用请先在系统联系人中创建空分组「HarborDAV · iCloud」。本机副本可能进入华为云。系统中修改已关联的名片会回写 iCloud。')
+            .fontSize(13).fontColor(muted).lineHeight(20)
+          Button(this.groupUrl ? '暂停系统分组同步' : '启用本机分组双向同步')
+            .backgroundColor(this.groupUrl ? ink : teal).enabled(this.online)
+            .onClick(() => { this.task(async () => { await this.switchGroup() }) })
+        }
         TextInput({placeholder:'搜索姓名、公司、号码或邮箱',text:this.search})
           .onChange((s:string) => { this.search = s; this.page = 0 })
         ForEach(this.filtered().slice(this.page*30,this.page*30+30),(p:Person) => {
           this.personRow(p)
-        },(p:Person) => JSON.stringify(p))
+        },(p:Person) => p.url + p.etag)
         Row({space:10}) {
           if (this.page>0) { Button('上一页').backgroundColor(ink).onClick(() => { this.page-- }) }
           if (this.filtered().length>(this.page+1)*30) { Button('下一页').backgroundColor(teal).onClick(() => { this.page++ }) }
@@ -430,62 +476,47 @@ struct Index {
     }.padding(18).backgroundColor(Color.White).borderRadius(20).width('100%')
   }
 
-  @Builder
-  fieldRow(index: number, phone: boolean) {
-    Row({space:8}) {
-      Text(phone ? (this.phoneLabels[index] || '电话') : (this.emailLabels[index] || '邮箱'))
-        .width(62).fontSize(13).fontColor(muted).maxLines(2)
-      TextInput({placeholder:phone ? '电话号码' : '邮箱地址', text:phone ? this.phones[index] : this.emails[index]})
-        .type(phone ? InputType.PhoneNumber : InputType.Email).enabled(this.writable).layoutWeight(1)
-        .onChange((v:string) => {
-          this.deletion = ''
-          if (phone) this.phones[index] = v
-          else this.emails[index] = v
-        })
-    }.width('100%')
+  private details(p: Person): string[] {
+    const result: string[] = []
+    if (p.nickname) result.push('昵称  ' + p.nickname)
+    if (p.company) result.push('公司  ' + p.company)
+    if (p.job) result.push('职位  ' + p.job)
+    if (p.birthday) result.push('生日  ' + p.birthday)
+    p.phones.forEach((v: string, i: number) => { result.push((p.phoneLabels[i] || '电话') + '  ' + v) })
+    p.emails.forEach((v: string, i: number) => { result.push((p.emailLabels[i] || '邮箱') + '  ' + v) })
+    p.addresses.forEach((a: string[], i: number) => {
+      result.push((p.addressLabels[i] || '地址') + '  ' + a.filter((v:string) => !!v).join(' '))
+    })
+    p.websites.forEach((v: string) => { result.push('网址  ' + v) })
+    if (p.note) result.push('备注  ' + p.note)
+    return result
   }
 
   @Builder
-  editPanel() {
-    Column({space:14}) {
-      this.heading(this.editUrl ? '联系人详情' : '新建联系人','iCloud · ' + this.contactsTitle +
-        (this.writable ? '  /  清空号码或邮箱并保存会移除该项。' : '  /  只读'))
-      TextInput({placeholder:'显示姓名（留空时使用姓和名）',text:this.fullName}).enabled(this.writable)
-        .onChange((v:string) => { this.fullName = v; this.deletion = '' })
-      Row({space:8}) {
-        TextInput({placeholder:'姓',text:this.family}).layoutWeight(1).enabled(this.writable)
-          .onChange((v:string) => { this.family = v; this.deletion = '' })
-        TextInput({placeholder:'名',text:this.given}).layoutWeight(1).enabled(this.writable)
-          .onChange((v:string) => { this.given = v; this.deletion = '' })
+  personPanel(p: Person) {
+    Column({space:16}) {
+      if (p.photo) { Image(p.photo).width(84).height(84).borderRadius(42).objectFit(ImageFit.Cover) }
+      this.heading(p.name || p.company || '未命名','iCloud · ' + this.contactsTitle + '  /  只读')
+      ForEach(this.details(p), (line: string) => {
+        Text(line).fontColor(ink).width('100%').fontSize(16).lineHeight(23)
+      }, (line: string, index: number) => String(index))
+      Button('返回通讯录').backgroundColor(teal).onClick(() => { this.viewing = false; this.selected = undefined })
+    }.padding(20).width('100%').backgroundColor(Color.White).borderRadius(20)
+  }
+
+  @Builder
+  settingsPanel() {
+    Column({space:12}) {
+      this.heading('后台自动同步', '联网后约每两小时由系统调度，可能延迟。开启后，重启首次解锁即允许锁屏后台使用专用密码。')
+      Button(this.autoSync ? '关闭后台同步' : '开启后台同步').backgroundColor(this.autoSync ? ink : teal)
+        .onClick(() => { this.task(async () => { await this.switchBackground() }) })
+      if (this.backgroundStatus) { Text(this.backgroundStatus).fontSize(13).fontColor(muted) }
+      if (!this.online) {
+        Button('重新连接 iCloud').backgroundColor(teal).onClick(() => {
+          this.task(async () => { if (this.account) await this.connect(this.account, false) })
+        })
       }
-      TextInput({placeholder:'公司',text:this.company}).enabled(this.writable)
-        .onChange((v:string) => { this.company = v; this.deletion = '' })
-      ForEach(this.phones, (v:string, i:number) => {
-        this.fieldRow(i, true)
-      }, (v:string, i:number) => 'phone-' + i)
-      if (this.writable) {
-        Button('＋ 添加电话').fontColor(teal).backgroundColor(paper)
-          .onClick(() => { this.phones.push(''); this.deletion = '' })
-      }
-      ForEach(this.emails, (v:string, i:number) => {
-        this.fieldRow(i, false)
-      }, (v:string, i:number) => 'mail-' + i)
-      if (this.writable) {
-        Button('＋ 添加邮箱').fontColor(teal).backgroundColor(paper)
-          .onClick(() => { this.emails.push(''); this.deletion = '' })
-        Button('保存到 iCloud').width('100%').backgroundColor(teal)
-          .onClick(() => { this.task(async () => { await this.submit(false) }) })
-        if (this.editUrl.length > 0) {
-          Button(this.deletion === this.editUrl ? '再次点击确认从 iCloud 删除' : '删除联系人')
-            .fontColor('#9D3225').backgroundColor('#FCEAE8').width('100%')
-            .onClick(() => {
-              if (this.deletion === this.editUrl) this.task(async () => { await this.submit(true) })
-              else this.deletion = this.editUrl
-            })
-        }
-      }
-      Button('返回').fontColor(ink).backgroundColor(paper).onClick(() => { this.editing = false; this.deletion = '' })
-    }.width('100%').backgroundColor(Color.White).borderRadius(20).padding(20)
+    }.padding(18).width('100%').backgroundColor(Color.White).borderRadius(20)
   }
 
   build() {
@@ -494,7 +525,7 @@ struct Index {
         Column({space:8}) {
           Text('HarborDAV').fontSize(31).fontColor(Color.White).fontWeight(FontWeight.Bold)
           Text(this.connected ? this.user : '日历与联系人  /  iCloud').fontSize(15).fontColor('#A8E9DF')
-          Text('独立日历账户  ·  通讯录应用内隔离').fontSize(13).fontColor('#DFEDEB')
+          Text('独立日历账户  ·  iCloud 通讯录同步').fontSize(13).fontColor('#DFEDEB')
         }.alignItems(HorizontalAlign.Start).width('100%').padding(22).backgroundColor(ink).borderRadius(22)
         if (this.busy) {
           Row({space:10}) {
@@ -505,7 +536,7 @@ struct Index {
         if (this.notice.length>0) {
           Text(this.notice).fontColor(this.error ? '#9D3225' : teal).fontSize(14).lineHeight(22).width('100%')
         }
-        if (CONTACT_PROBE && !this.editing && !this.adding) {
+        if (CONTACT_PROBE && !this.viewing && !this.adding) {
           Button('只读检测系统联系人来源').backgroundColor(ink).onClick(() => {
             this.task(async () => {
               this.sources = ''
@@ -518,12 +549,13 @@ struct Index {
           this.loginPanel()
         } else if (this.adding) {
           this.eventPanel()
-        } else if (this.editing) {
-          this.editPanel()
+        } else if (this.viewing && this.selected) {
+          this.personPanel(this.selected)
         } else {
+          this.settingsPanel()
           this.calendarPanel()
           this.contactsPanel()
-          Text('回到前台时刷新上次选择的日历和通讯录。退出后保留系统中的独立日历及本机同步记录。')
+          Text('回到前台时刷新上次选择的日历和通讯录。退出会清除名片缓存及关联，系统联系人和日历副本保留。')
             .fontColor(muted).fontSize(13).lineHeight(20)
           Button('退出并移除凭据').fontColor(ink).backgroundColor('#DFEAEC')
             .onClick(() => { this.task(async () => { await this.disconnect() }) })
