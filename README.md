@@ -1,68 +1,166 @@
-# HarborDAV
+<p align="center">
+  <img src="AppScope/resources/base/media/harbor.svg" width="88" height="88" alt="HarborDAV">
+</p>
 
-面向 HarmonyOS API 23 的原生 iCloud 日历与通讯录客户端。当前为开发预览版，未完成商用 SDK 签名、真机安装和 Apple 账户互操作测试。请先用测试账户或单独的空白日历本验证。
+<h1 align="center">HarborDAV</h1>
 
-## 账户边界
+<p align="center">
+  让鸿蒙系统日历显示独立的 iCloud 日历，在应用内单独管理 iCloud 联系人。
+</p>
 
-- 日历只使用 Calendar Kit 的 CalendarType.CALDAV。每本可写日历对应独立账户，显示名为「iCloud · 日历本名」。内部用 Apple 登录邮箱与日历 URL 区分账户，并校验系统 ID。拒绝默认日历、本机账户、只读集合、重复绑定和已有数据却缺少映射的账户。
-- 系统中的独立日历是设备副本。应用自己通过 HTTPS 连接 iCloud。系统不会替应用登录 Apple，也不会因为账户类型是 CalDAV 就自动替它同步。不同 ROM 是否允许在该账户下直接新建日程需真机检查。
-- 联系人使用应用内独立 CardDAV 通讯录。没有申请系统通讯录权限，没有导入本机、华为云或系统来电识别。每次启动从服务端加载，退出后不保留本地联系人文件。编辑首个电话、邮箱、FN 显示名，保留其他字段。已有结构化姓名 N 不会随 FN 自动拆分改写，部分 Apple 客户端会优先显示 N。
-- 同一时间登录一个 Apple 账户。可手动切换日历本和通讯录，自动恢复上一次选择的各一本。回到前台距上次操作超过 30 秒时尝试刷新，也可以手动刷新。目前没有后台定时、推送、离线联系人修改队列或 Web 服务。
-- 登录只接受 Apple 账户邮箱与 App 专用密码。使用 Asset Store Kit，限定设备解锁状态、禁止跨设备同步。退出删除登录凭据，保留系统日历副本和应用沙箱内的日历同步记录。该记录是 JSON，含日程标题、时间、备注、地点和资源 URL，依赖系统沙箱保护，没有另行加密。请勿分享设备数据目录。
-- 新建或编辑会直接修改 iCloud。云端已删除的事件会在索引缺失并经独立 GET 确认 404 或 410、本地无修改时移除系统副本。系统中缺失的事件仅列为候选，用户逐条确认后才删除云端记录。联系人删除有二次确认。双端同时修改保留两端并报告冲突，尚无合并界面。
-- 支持普通定时、全天日程和部分简单重复规则的读取。复杂重复、例外、基于 DURATION 的日程、邀请回写等场景会跳过或限制修改。带未知标识的未关联日程不自动上传。没有完整的 iCalendar 或 vCard 兼容性保证。
+<p align="center">
+  <strong>开发预览版 0.1.0</strong> · HarmonyOS 6.0.3（API 23）及以上 · ArkTS / ArkUI
+</p>
 
-## 打开工程
+<p align="center">
+  <a href="#试用指南">试用指南</a> ·
+  <a href="#日历权限">日历权限</a> ·
+  <a href="#数据与隐私">数据与隐私</a> ·
+  <a href="#开发与测试">开发与测试</a> ·
+  <a href="https://github.com/Vxider/HarborDAV/issues">问题反馈</a>
+</p>
 
-1. 在支持 HarmonyOS API 23 的 DevEco Studio 中打开包含 build-profile.json5 的根目录。工程默认包名为 com.vxider.harbordav。已生成协议层 JS 文件及类型声明，可以直接导入。若 IDE 要求升级工程模型，请按已安装的 DevEco SDK 版本适配。
-2. 在 Project Structure → Signing Configs 为自己的开发者账号配置调试签名，连接已登记并启用开发者模式的设备。切勿提交带私有签名配置的 build-profile.json5、证书和密码。
-3. 选择 entry 运行。开发预览默认使用基础权限。打开应用后在 [Apple 账户网站](https://account.apple.com/) 的「登录和安全」生成单独的 App 专用密码。仅在手机输入。大陆 iCloud 通讯录开关选择 contacts.icloud.com.cn，关闭使用 contacts.icloud.com，日历从 caldav.icloud.com 发现。
-4. 先选测试日历，点击「启用同步」。在系统日历的账户管理中确认「iCloud · 测试日历名」独立存在。应用内的「新建 iCloud 日程」先写服务器，再同步到该账户。打开通讯录单独测试。详见 [真机验收步骤](docs/device.md)。
+HarborDAV 是一款鸿蒙原生客户端，通过 CalDAV 和 CardDAV 直连 iCloud。无需安卓兼容环境，也无需自行部署服务器。
 
-### 日历权限
+> [!IMPORTANT]
+> 目前仅提供源码，需自行构建和签名。协议层已通过模拟测试，商用 HarmonyOS 构建、真机账户行为和真实 iCloud 同步仍待验证。**保存和删除操作会修改云端数据**，请先用测试账户和空白日历试用。
 
-| 构建模式 | 权限 | 可用范围 |
+## 数据会出现在哪里？
+
+| 数据 | 在鸿蒙设备上 | 如何同步 |
 | --- | --- | --- |
-| basic（默认） | READ_CALENDAR 和 WRITE_CALENDAR | 同步应用自己写入的日程。系统日历中另外新建的日程可能不可见 |
-| full | READ_WHOLE_CALENDAR 和 WRITE_WHOLE_CALENDAR | 用于同步系统界面直接新建的日程。需要包名对应的受限权限授权和用户授权。程序仍只读取绑定账户的事件 |
+| iCloud 日历 | 在系统日历中为每本选中的可写日历创建独立账户，例如「iCloud · 工作」 | 从 iCloud 拉取日程。可在 HarborDAV 新建日程，或在系统日历中修改已同步的普通日程后回写 |
+| iCloud 联系人 | 仅在 HarborDAV 的独立通讯录中显示 | 从 iCloud 读取，支持搜索、新建、编辑和删除。保存时直接写回 iCloud |
+| 本机和华为云数据 | 保持原有账户归属 | 不向默认日历写入日程，不申请系统联系人权限，不参与来电识别 |
 
-切换模式会更新 module.json5 与 Mode.ets，之后需要重新构建和签名。开关不授予任何系统权限。用同一账户从 full 切回 basic 时可能看不到系统创建的日程，请勿确认这些缺失记录的删除。
+**同步时机**　可手动刷新，也可在距上次操作超过 30 秒后回到前台触发刷新。当前一次登录一个 Apple 账户，自动恢复上次选择的一本日历和一本通讯录。其他日历需要手动切换，暂不支持后台定时或推送同步。
+
+**格式限制**　支持普通定时日程、全天日程和部分简单重复规则。复杂重复、单次例外、使用 `DURATION` 的日程以及会议邀请的回写可能跳过。联系人编辑器显示姓名、首个电话和首个邮箱，保留其他号码和照片等字段。修改显示名 `FN` 不会自动拆分已有的结构化姓名 `N`，部分客户端可能仍显示原姓名。
+
+## 试用指南
+
+### 1. 构建并安装
+
+准备支持 HarmonyOS API 23 的 DevEco Studio、华为开发者调试签名和已启用开发者模式的设备。
 
 ```sh
+git clone https://github.com/Vxider/HarborDAV.git
+cd HarborDAV
+```
+
+用 DevEco Studio 打开包含 `build-profile.json5` 的项目根目录。在 **Project Structure → Signing Configs** 配置自己的调试签名，连接已登记的设备，选择 `entry` 运行。默认包名为 `com.vxider.harbordav`。
+
+仓库已包含协议层 JavaScript 和类型声明。首次导入工程可跳过 Node.js 构建步骤。
+
+### 2. 连接 iCloud
+
+1. 开启 Apple 账户双重认证，在 [Apple 账户网站](https://account.apple.com/) 的「登录和安全」中为 HarborDAV [生成 App 专用密码](https://support.apple.com/zh-cn/102654)。
+2. 在手机上输入 Apple 账户邮箱和专用密码。请勿输入账户主密码。
+3. 根据 iCloud 账户所属地区设置「中国大陆 iCloud 通讯录」，然后点「发现日历与通讯录」。该开关只影响通讯录的服务发现地址。
+
+| 服务 | 发现地址 |
+| --- | --- |
+| 日历 | `caldav.icloud.com` |
+| 中国大陆通讯录 | `contacts.icloud.com.cn` |
+| 其他地区通讯录 | `contacts.icloud.com` |
+
+### 3. 验证第一条日程
+
+1. 在 Apple 设备的 iCloud 下创建空白日历 `HarborDAV 测试`，添加一条普通日程。
+2. 在 HarborDAV 中为该日历点「启用同步」，授予日历权限。检查系统日历中是否出现独立的「iCloud · HarborDAV 测试」账户和这条日程。
+3. 在系统日历中修改该日程的标题，回到 HarborDAV 点「立即同步」，在 Apple 设备上核对修改。
+4. 用「＋ 新建 iCloud 日程」测试新建。应用先写入 iCloud，再把日程同步到对应的独立账户。
+
+如果系统中没有出现独立账户，请暂停测试，避免把日程保存到「本机」。通讯录可单独点「打开或刷新」，用测试名片验证。更多场景见[真机验收清单](docs/device.md)。
+
+## 日历权限
+
+**为什么在系统日历里新建的日程没有上传？** 默认的基础权限只允许 HarborDAV 访问自己写入的日程。即使选中了同一本日历，系统应用创建的日程也可能不可见。基础版建议从 HarborDAV 新建。
+
+| 构建模式 | 权限 | 范围 |
+| --- | --- | --- |
+| `basic`（默认） | `READ_CALENDAR`、`WRITE_CALENDAR` | 同步 HarborDAV 写入的日程 |
+| `full` | `READ_WHOLE_CALENDAR`、`WRITE_WHOLE_CALENDAR` | 用于同步从系统日历直接新建的日程。程序仍只处理绑定账户中的事件 |
+
+完整模式需要与包名对应的受限权限授权、匹配的签名和用户授权。系统是否允许直接在第三方账户下新建日程，还需在目标设备上验证。
+
+<details>
+<summary>开发者如何切换权限模式</summary>
+
+运行以下命令之一，然后重新构建并签名。脚本会修改 `module.json5` 和 `Mode.ets`，不会授予系统权限。
+
+```sh
+# 切换到完整权限模式
 node tools/permissions.mjs full
+
+# 恢复基础权限模式
 node tools/permissions.mjs basic
 ```
 
-## 开发和测试
+从完整模式切回基础模式后，系统创建的部分日程可能变得不可见。请勿确认删除这些日程。
 
-建议使用 Node.js 22 或更新版本。协议引擎源文件位于 src，应用层位于 entry/src/main/ets。修改协议源码后需重新生成 core 目录，请勿手改生成物。
+</details>
+
+## 数据与隐私
+
+- **登录凭据**由鸿蒙 Asset Store Kit 保存，仅在设备解锁时可用，禁止跨设备同步。应用通过 HTTPS 直接访问 iCloud。
+- **日历副本**保存在系统的独立账户中。应用沙箱另有 JSON 同步记录，包含标题、时间、地点、备注和资源 URL，依赖系统沙箱保护，未额外加密。
+- **联系人**在打开通讯录时从 iCloud 加载，不保存本地联系人文件。编辑需联网，暂不支持离线修改队列。
+- **退出账户**时点「退出并移除凭据」。系统日历副本和同步记录会保留。如需撤销访问，可在 Apple 账户网站删除对应的 App 专用密码。
+
+### 删除和冲突如何处理？
+
+| 情况 | HarborDAV 的处理方式 |
+| --- | --- |
+| 系统中读不到已同步日程 | 列出待确认项。只有逐条确认并重新核对云端版本后，才会删除 iCloud 日程 |
+| iCloud 日程消失 | 检查远端索引，再单独请求资源。确认返回 404 或 410 且本地未修改后，才移除系统副本 |
+| 同一日程两端都有修改且内容不同 | 保留两端内容并报告冲突。暂未提供自动合并界面 |
+| 编辑期间云端联系人已更新 | 拒绝用旧版本覆盖云端更改，需刷新后重新编辑。删除联系人需要二次确认 |
+
+## 开发与测试
+
+使用 Node.js 22 或更新版本即可运行模拟测试，无需 Apple 账户、手机或签名证书。
 
 ```sh
 npm ci
 npm test
-npm run build:core
 ```
 
-若已有 OpenHarmony 6.1 API 23 SDK，传入包含 api、kits、build-tools 的 ets 目录。
+`npm test` 会重新构建协议层，再运行[同步测试](tests/sync.test.mjs)，覆盖账户隔离、服务发现、版本冲突、删除保护和网络中断恢复。只需重新生成协议层时运行 `npm run build:core`。请修改 `src/` 下的源文件，避免直接编辑 `entry/src/main/ets/core/` 中的生成文件。
+
+<details>
+<summary>使用 OpenHarmony API 23 SDK 运行静态检查</summary>
+
+将路径替换为 OpenHarmony 6.1 SDK 中包含 `api`、`kits` 和 `build-tools` 的 `ets` 目录。
 
 ```sh
 node tools/check-ets.mjs /path/to/sdk/ets
 node tools/check-sdk.mjs /path/to/sdk/ets
 ```
 
-前一个命令使用 ETS loader 的编译器进行语法、类型和 ArkTS 检查，后一个用 TypeScript 单独核对平台层。SDK 警告不视作错误。两者均不产生 HAP。测试使用内存 Calendar Kit 替身和模拟 DAV 报文，无需任何个人凭据。DevEco 构建、签名、权限和真机验证仍需单独完成。
+第一条命令检查 ArkTS 语法和类型，第二条命令单独核对平台层接口。两者均不生成 HAP。签名安装与设备行为请按[真机验收清单](docs/device.md)验证。
 
-## 代码与依赖
+</details>
 
-- src/dav.ts 实现 PROPFIND、分片地址发现、ETag 索引、批量 multiget、条件 PUT 和 DELETE。每次检查集合索引，只取新增或变化的资源。
-- src/formats.ts 处理受支持的 ICS 和 vCard 子集。src/index.ts 管理同步和账户边界。
-- entry/src/main/ets/platform 提供 Calendar Kit、Network Kit、Asset Store Kit 和沙箱文件适配。
+| 代码入口 | 职责 |
+| --- | --- |
+| [src/dav.ts](src/dav.ts) | 服务发现、ETag 索引、批量读取和条件写入 |
+| [src/formats.ts](src/formats.ts) | iCalendar 和 vCard 解析、序列化 |
+| [src/index.ts](src/index.ts) | 账户绑定、双向同步、冲突与删除保护 |
+| [platform/](entry/src/main/ets/platform) | 系统日历、网络请求、安全存储和权限模式 |
+| [Index.ets](entry/src/main/ets/pages/Index.ets) | 登录、日历管理和联系人编辑界面 |
+
+## 问题反馈
+
+欢迎在 [GitHub Issues](https://github.com/Vxider/HarborDAV/issues) 提交可复现的问题。请注明系统版本、构建模式、iCloud 账户地区、复现步骤、预期结果和实际结果。
+
+**Issue 内容公开可见。** 请勿上传密码、授权头、真实日历地址、通讯录、同步记录或未脱敏的截图。请用虚构数据复现问题。提交代码时请排除个人签名配置、证书和密钥。
 
 ## 许可与归属
 
-HarborDAV 独立实现了同步功能，未使用 DAVx⁵ 或 SyncCalendar 的代码及品牌素材。项目与 Apple、华为及上述项目没有官方关联。
+HarborDAV 是独立项目，与 Apple、华为及 DAVx⁵、SyncCalendar 均无官方关联。项目未使用 DAVx⁵ 或 SyncCalendar 的代码和品牌素材。
 
-原创代码与图标保留所有权利。公开此仓库供查阅，暂未授予额外的开源许可。第三方组件按各自的许可证授权，完整声明见[第三方许可文件](entry/src/main/resources/rawfile/THIRD_PARTY_NOTICES.txt)。
+原创代码与图标保留所有权利。源码公开供查阅，当前未授予额外的开源许可。第三方代码按各自许可证授权，完整文本见[第三方许可声明](entry/src/main/resources/rawfile/THIRD_PARTY_NOTICES.txt)。
 
 | 随应用分发的代码 | 版本 | 许可 |
 | --- | --- | --- |
