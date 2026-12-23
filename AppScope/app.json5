@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "com.vxider.harbordav",
+    "vendor": "vxider",
+    "versionCode": 10001,
+    "versionName": "0.1.0",
+    "icon": "$media:harbor",
+    "label": "$string:app_name"
+  }
+}
