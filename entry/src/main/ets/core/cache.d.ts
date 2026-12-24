@@ -10,6 +10,7 @@ export declare class Cache {
     private read;
     private write;
     get(id: string): string | undefined;
+    memberRecords(): Map<string, string>;
     set(id: string, raw: string): void;
     drop(id: string): void;
     private scope;

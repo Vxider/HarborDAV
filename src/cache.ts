@@ -35,6 +35,10 @@ export class Cache {
   get(id: string) {
     return this.read('state', id)
   }
+  memberRecords(): Map<string, string> {
+    const ids = this.db.values("SELECT id FROM blocks WHERE scope='state' AND id LIKE 'member:%' AND seq=0", [])
+    return new Map(ids.map(id => [id, this.get(id)!]))
+  }
   set(id: string, raw: string) {
     this.db.atomic(() => this.write('state', id, raw))
   }
@@ -72,7 +76,7 @@ export class Cache {
   clearContacts() {
     this.db.atomic(() =>
       this.db.execute(
-        "DELETE FROM blocks WHERE scope<>'state' OR id LIKE 'member:%' OR id LIKE 'pending:%' OR id IN ('contacts','background','group')",
+        "DELETE FROM blocks WHERE scope<>'state' OR id LIKE 'member:%' OR id LIKE 'pending:%' OR id LIKE 'auto-fill:%' OR id IN ('contacts','background','group')",
         []
       )
     )

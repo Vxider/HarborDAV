@@ -57,22 +57,22 @@
       },
       {
         "name": "ohos.permission.READ_CONTACTS",
-        "reason": "$string:group_permission",
+        "reason": "$string:contacts_permission",
         "usedScene": {
           "abilities": [
             "EntryAbility"
           ],
-          "when": "always"
+          "when": "inuse"
         }
       },
       {
         "name": "ohos.permission.WRITE_CONTACTS",
-        "reason": "$string:group_permission",
+        "reason": "$string:contacts_permission",
         "usedScene": {
           "abilities": [
             "EntryAbility"
           ],
-          "when": "always"
+          "when": "inuse"
         }
       }
     ],

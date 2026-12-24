@@ -9,8 +9,6 @@ export interface Login {
   password: string
   china: boolean
   calendarUrl?: string
-  contactUrl?: string
-  groupUrl?: string
   background?: boolean
   intervalMinutes?: number
 }

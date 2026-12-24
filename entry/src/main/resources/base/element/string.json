@@ -9,8 +9,8 @@
       "value": "仅在主动诊断时查询联系人来源数量，不读取联系人内容。"
     },
     {
-      "name": "group_permission",
-      "value": "将 iCloud 名片同步到专用本机分组，读取分组成员关系，并将已关联联系人的系统编辑回写 iCloud。"
+      "name": "contacts_permission",
+      "value": "手动同步时自动合并单边新增信息，冲突和删除由你确认。"
     }
   ]
 }

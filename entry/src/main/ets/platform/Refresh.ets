@@ -2,13 +2,10 @@ import { BusinessError } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { common } from '@kit.AbilityKit'
 import { workScheduler } from '@kit.BackgroundTasksKit'
-import { AddressBook, Book, Cache, Contacts, Dav, CalendarSync, syncGroup } from '../core/index'
+import { AddressBook, Book, Cache, Contacts, Dav, CalendarSync } from '../core/index'
 import { AppleWire, Login } from './Cloud'
 import { openVault } from './Vault'
 import { openCalendar } from './Calendar'
-
-import { openGroup } from './Group'
-import { CONTACT_GROUP } from './Mode'
 
 export const JOB: number = 39107
 export const INTERVALS: number[] = [15, 30, 60, 120, 240, 360, 720]
@@ -119,34 +116,17 @@ export function selectedCalendars(cache: Cache, login: Login): string[] {
   const urls = JSON.parse(saved) as string[]
   return Array.from(new Set<string>(urls))
 }
-export interface CachedBook { user: string; book: Book; time: number }
-export interface View { data: AddressBook; status: string }
-export function cached(cache: Cache, login: Login, book: Book): AddressBook {
-  const client = new Contacts(book, new AppleWire(login))
-  return client.restore(cache.load(login.user, book))
-}
-
-export async function refreshContacts(ctx: common.Context, login: Login, book: Book, wire: AppleWire, bind: boolean): Promise<View> {
+export interface View { data: AddressBook; client: Contacts }
+export async function refreshContacts(ctx: common.Context, login: Login, book: Book, wire: AppleWire): Promise<View> {
   const cache = await openVault(ctx)
   const client = new Contacts(book, wire)
   const before = cache.load(login.user, book)
   client.restore(before)
-  let data = await client.refresh()
+  const data = await client.refresh()
   const prior = client.items()
   wire.ensureActive()
   cache.replace(login.user, book, before, prior)
-  let status = '加密缓存已更新'
-  if (CONTACT_GROUP && (bind || login.groupUrl === book.url)) {
-    const group = await openGroup(ctx, bind, () => { wire.ensureActive() })
-    const report = await syncGroup(cache, login.user, book, data.people, group, client)
-    if (report.pushed > 0) {
-      data = await client.refresh()
-      cache.replace(login.user, book, prior, client.items())
-    }
-    status = '系统分组 · 下载 ' + report.pulled + '  回写 ' + report.pushed + '  冲突 ' + report.conflicts +
-      '  缺失 ' + report.missing + '  跳过 ' + report.skipped
-  }
-  return {data:data, status:status}
+  return { data: data, client: client }
 }
 
 export async function backgroundRefresh(ctx: common.Context, wire: AppleWire, login: Login): Promise<void> {
