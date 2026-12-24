@@ -13,6 +13,7 @@
     "abilities": [
       {
         "name": "EntryAbility",
+        "orientation": "auto_rotation_restricted",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "icon": "$media:harbor_calendar",
         "label": "$string:app_name",

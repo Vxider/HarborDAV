@@ -1,6 +1,7 @@
 import { inspectSources } from '../platform/Sources'
 import { util } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
+import { display } from '@kit.ArkUI'
 import { Book, Cache, CalendarSync, Contacts, ContactDiff, ContactConflict, ContactReview, Dav, Link, compactPhone } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
 import { openCalendar, Session } from '../platform/Calendar'
@@ -31,6 +32,12 @@ const intervalOptions: SelectOption[] = INTERVALS.map((minutes: number): SelectO
   return { value: intervalLabel(minutes) }
 })
 const paper = '#F3F5FB'
+
+// Measure the content window in vp so split-screen and the outer display
+// can return to a compact layout without changing application state.
+function splitWidth(width: number, height: number): boolean {
+  return width >= 620 && height > 0 && width >= height
+}
 
 interface CalendarResult {
   url: string
@@ -67,11 +74,43 @@ class ReviewRows implements IDataSource {
 @Entry
 @Component
 struct Index {
+  @State wide: boolean = false
+  @State paneGap: number = 20
+  @State leftPane: number = 300
   @State contactsDetail: boolean = false
   @State preparingContacts: boolean = false
   @State reviewStage: string = ''
   @State reviewError: string = ''
   private previewWire?: AppleWire
+
+  private arrange(width: number, height: number): void {
+    this.wide = splitWidth(width, height)
+    if (!this.wide) return
+    let gap = 20
+    let center = Math.min(424, Math.max(310, width * 0.43))
+    try {
+      if (display.isFoldable()) {
+        center = width / 2
+        const screen = display.getDefaultDisplaySync()
+        const ui = this.getUIContext()
+        const screenWidth = ui.px2vp(screen.width)
+        if (Math.abs(screenWidth - width) < 48) {
+          for (const rect of screen.getLiveCreaseRegion().creaseRects) {
+            if (rect.height <= rect.width) continue
+            const x = ui.px2vp(rect.left + rect.width / 2) - (screenWidth - width) / 2
+            const space = Math.max(20, ui.px2vp(rect.width) + 16)
+            if (Math.min(x, width - x) - space / 2 >= 288) {
+              center = x
+              gap = space
+              break
+            }
+          }
+        }
+      }
+    } catch (e) { /* Some windows do not expose a live crease. */ }
+    this.paneGap = gap
+    this.leftPane = Math.floor(center - gap / 2 - 16)
+  }
 
   @State user: string = ''
   @State password: string = ''
@@ -497,6 +536,21 @@ struct Index {
     }
   }
 
+  onBackPress(): boolean {
+    if (!this.connected || !this.wide) return false
+    if (this.savingContact) return true
+    if (this.pendingContact || this.deletion || this.switchingUrl) {
+      this.pendingContact = ''
+      this.deletion = ''
+      this.switchingUrl = ''
+    } else if (this.reviewing) {
+      this.closeReview()
+    } else if (this.contactsDetail) {
+      this.selectPane(false)
+    } else return false
+    return true
+  }
+
   private async previewContacts(wire: AppleWire): Promise<void> {
     const login = this.account
     if (!login) throw new Error('请重新连接 iCloud')
@@ -888,6 +942,20 @@ struct Index {
   }
 
   @Builder
+  calendarPanel() {
+    Column({space:14}) {
+      this.calendarHeading()
+      Divider().color('#E8EBF4')
+      Scroll() {
+        Column({space:4}) { this.calendarRows() }.width('100%')
+      }.align(Alignment.Top).layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+      Divider().color('#E8EBF4')
+      this.syncButton()
+    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor(Color.White).borderRadius(20)
+      .width('100%').height('100%')
+  }
+
+  @Builder
   contactSide(title: string, lines: string[], color: string, background: string) {
     Column({space:4}) {
       Text(title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(color)
@@ -1154,6 +1222,51 @@ struct Index {
       .onClick(() => { this.task(async () => { await this.disconnect() }) })
   }
 
+  private calendarSummary(): string {
+    const selected = this.calendars.filter((b: Book) => this.enabledUrls.includes(b.url))
+    if (!selected.length) return this.calendars.length ? '点击选择要同步的日历' : '暂无日历'
+    return selected.slice(0, 3).map((b: Book) => b.title).join('、') + (selected.length > 3 ? ' 等' : '')
+  }
+
+  @Builder
+  calendarOverview() {
+    Column({space:10}) {
+      Row({space:8}) {
+        Image($r('app.media.calendar_mark')).width(30).height(30).accessibilityLevel('no')
+        Text('iCloud 日历').fontColor(ink).fontWeight(FontWeight.Bold).fontSize(18).layoutWeight(1)
+        Text('已启用 ' + this.enabledUrls.length + ' 本').fontColor(accent).fontSize(13)
+        Text('›').fontColor(accent).fontSize(23)
+      }.width('100%')
+      Row({space:6}) {
+        ForEach(this.calendars.filter((b: Book) => this.enabledUrls.includes(b.url)).slice(0, 3), (book: Book) => {
+          Circle().width(9).height(9).fill(book.color || accent)
+        }, (book: Book) => book.url + book.color)
+        Text(this.calendarSummary()).fontColor(muted).fontSize(14).layoutWeight(1)
+          .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+      }.width('100%')
+    }.width('100%').padding(16).borderRadius(18)
+      .backgroundColor(this.wide && !this.contactsDetail ? '#EBEFFF' : Color.White)
+      .border({width:1.5, color:this.wide && !this.contactsDetail ? accent : Color.Transparent})
+      .enabled(!this.savingContact && !this.preparingContacts).onClick(() => { this.selectPane(false) })
+  }
+
+  @Builder
+  contactsOverview() {
+    Row({space:8}) {
+      Image($r('app.media.contacts_mark')).width(30).height(30).accessibilityLevel('no')
+      Column({space:6}) {
+        Text('iCloud 通讯录').fontColor(ink).fontWeight(FontWeight.Bold).fontSize(18).maxLines(1).minFontSize(13).maxFontSize(18)
+        Text(this.hasReview ? '待处理 ' + this.differences.length + ' 位' :
+          '同步并核对联系人')
+          .fontColor(muted).fontSize(13).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Text('›').fontColor(accent).fontSize(23)
+    }.width('100%').padding(16).borderRadius(18)
+      .backgroundColor(this.wide && this.contactsDetail ? '#EBEFFF' : Color.White)
+      .border({width:1.5, color:this.wide && this.contactsDetail ? accent : Color.Transparent})
+      .enabled((!this.busy || this.calendarBusy) && !this.savingContact).onClick(() => { this.startContactReview() })
+  }
+
   @Builder
   reviewContent() {
     if (this.hasReview && !this.preparingContacts) {
@@ -1196,19 +1309,30 @@ struct Index {
   }
 
   @Builder
+  contactsWorkspace() {
+    Column() { this.reviewContent() }
+      .width('100%').height('100%').padding(12).backgroundColor('#E8ECF7').borderRadius(20)
+  }
+
+  @Builder
   overview() {
     Scroll() {
       Column({space:14}) {
         this.accountPane()
         if (this.connected) {
-          this.compactCalendar()
-          if (CONTACT_SYNC) { this.contactsPanel() }
+          if (this.wide) {
+            this.calendarOverview()
+            if (CONTACT_SYNC) { this.contactsOverview() }
+          } else {
+            this.compactCalendar()
+            if (CONTACT_SYNC) { this.contactsPanel() }
+          }
           this.accountFooter()
-        } else if (!this.restoring) {
+        } else if (!this.restoring && !this.wide) {
           this.loginPanel()
         }
       }.width('100%').constraintSize({maxWidth:600})
-    }.width('100%').height('100%')
+    }.width(this.wide ? this.leftPane : '100%').height('100%')
       .align(Alignment.Top).scrollBar(BarState.Auto)
   }
 
@@ -1227,13 +1351,43 @@ struct Index {
       .width('100%').height('100%').padding(16).backgroundColor(paper)
   }
 
+  @Builder
+  detailPane() {
+    Column() {
+      if (this.connected) {
+        Column() {
+          if (this.contactsDetail && CONTACT_SYNC) {
+            this.contactsWorkspace()
+          } else {
+            this.calendarPanel()
+          }
+        }.width('100%').layoutWeight(1)
+      } else if (!this.restoring) {
+        Scroll() {
+          Column() { this.loginPanel() }.width('100%').constraintSize({maxWidth:520})
+        }.align(Alignment.Top).width('100%').height('100%')
+      }
+    }.layoutWeight(1).height('100%')
+  }
+
   build() {
     Stack() {
-      this.overview()
-    }.width('100%').height('100%').padding(16).backgroundColor(paper)
-      .bindSheet(this.reviewing, this.reviewSheet(), {
+      // Extend only the backdrop. Keep scroll areas and actions inside the safe area.
+      Stack() {}.width('100%').height('100%').backgroundColor(paper)
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM,
+          SafeAreaEdge.START, SafeAreaEdge.END]).hitTestBehavior(HitTestMode.None)
+      Row({space:this.wide ? this.paneGap : 0}) {
+        this.overview()
+        if (this.wide) { this.detailPane() }
+      }.width('100%').height('100%').alignItems(VerticalAlign.Top)
+        .padding({left:16, right:16, top:8, bottom:8})
+    }.width('100%').height('100%').backgroundColor(paper)
+      .onAreaChange((oldArea: Area, area: Area) => {
+        this.arrange(Number(area.width), Number(area.height))
+      })
+      .bindSheet(this.reviewing && !this.wide, this.reviewSheet(), {
         preferType: SheetType.BOTTOM, width: '100%', height: '90%', showClose: false,
-        onDisappear: () => { if (this.reviewing) this.closeReview() }
+        onDisappear: () => { if (!this.wide && this.reviewing) this.closeReview() }
       })
   }
 }
