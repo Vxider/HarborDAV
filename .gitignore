@@ -11,6 +11,7 @@ local.properties
 .env*
 .DS_Store
 signing/
+.sign/
 *.pfx
 *.pem
 *.key

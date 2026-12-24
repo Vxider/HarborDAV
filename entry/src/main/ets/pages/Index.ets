@@ -32,7 +32,7 @@ struct Index {
   @State search: string = ''
   @State contactsTitle: string = ''
   @State viewing: boolean = false
-  @State selected?: Person
+  @State selected: Person | undefined = undefined
   @State sources: string = ''
   @State autoSync: boolean = false
   @State backgroundStatus: string = ''

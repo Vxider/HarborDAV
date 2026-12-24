@@ -11,7 +11,7 @@ options.strict = true
 options.etsAnnotationsEnable = true
 options.etsLoaderPath = loader
 options.needDoArkTsLinter = true
-options.compatibleSdkVersion = 23
+options.compatibleSdkVersion = 26
 options.paths = {
   '@kit.*': [sdk + '/kits/@kit.*'],
   '@ohos.*': [sdk + '/api/@ohos.*'],
