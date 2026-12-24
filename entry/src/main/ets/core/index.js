@@ -5,6 +5,7 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __defNormalProp = (obj, key, value2) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value: value2 }) : obj[key] = value2;
 var __commonJS = (cb, mod) => function __require() {
   return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
@@ -24,10 +25,11 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
+var __publicField = (obj, key, value2) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value2);
 
-// node_modules/xmlchars/xml/1.0/ed5.js
+// ../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xml/1.0/ed5.js
 var require_ed5 = __commonJS({
-  "node_modules/xmlchars/xml/1.0/ed5.js"(exports) {
+  "../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xml/1.0/ed5.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CHAR = "	\n\r -퟿-�𐀀-􏿿";
@@ -64,9 +66,9 @@ var require_ed5 = __commonJS({
   }
 });
 
-// node_modules/xmlchars/xml/1.1/ed2.js
+// ../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xml/1.1/ed2.js
 var require_ed2 = __commonJS({
-  "node_modules/xmlchars/xml/1.1/ed2.js"(exports) {
+  "../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xml/1.1/ed2.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CHAR = "-퟿-�𐀀-􏿿";
@@ -113,9 +115,9 @@ var require_ed2 = __commonJS({
   }
 });
 
-// node_modules/xmlchars/xmlns/1.0/ed3.js
+// ../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xmlns/1.0/ed3.js
 var require_ed3 = __commonJS({
-  "node_modules/xmlchars/xmlns/1.0/ed3.js"(exports) {
+  "../../../Users/vxider/WorkSpace/HarborDAV/node_modules/xmlchars/xmlns/1.0/ed3.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.NC_NAME_START_CHAR = "A-Z_a-zÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�𐀀-󯿿";
@@ -134,9 +136,9 @@ var require_ed3 = __commonJS({
   }
 });
 
-// node_modules/saxes/saxes.js
+// ../../../Users/vxider/WorkSpace/HarborDAV/node_modules/saxes/saxes.js
 var require_saxes = __commonJS({
-  "node_modules/saxes/saxes.js"(exports) {
+  "../../../Users/vxider/WorkSpace/HarborDAV/node_modules/saxes/saxes.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.SaxesParser = exports.EVENTS = void 0;
@@ -1934,9 +1936,10 @@ var require_saxes = __commonJS({
 });
 
 // src/dav.ts
-var import_saxes = __toESM(require_saxes(), 1);
+var import_saxes = __toESM(require_saxes());
 var DAV = "DAV:";
 var CAL = "urn:ietf:params:xml:ns:caldav";
+var APPLE = "http://apple.com/ns/ical/";
 var CARD = "urn:ietf:params:xml:ns:carddav";
 var ns = ' xmlns:d="DAV:" xmlns:c="' + CAL + '" xmlns:a="' + CARD + '"';
 var propfind = (fields) => "<d:propfind" + ns + "><d:prop>" + fields + "</d:prop></d:propfind>";
@@ -1959,9 +1962,9 @@ var Element = class {
   constructor(name2, uri) {
     this.name = name2;
     this.uri = uri;
-    this.text = "";
-    this.nodes = [];
-    this.attrs = [];
+    __publicField(this, "text", "");
+    __publicField(this, "nodes", []);
+    __publicField(this, "attrs", []);
   }
   find(name2, uri = DAV) {
     return this.nodes.find((n) => n.name === name2 && n.uri === uri);
@@ -2053,7 +2056,7 @@ var Dav = class {
     if (!href) throw Error("账户没有对应的 DAV 服务");
     const list = await this.props(
       address(res.at, href),
-      "<d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/>",
+      "<d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/>" + (contacts ? "" : '<ic:calendar-color xmlns:ic="' + APPLE + '"/>'),
       "1"
     );
     const books = [];
@@ -2064,13 +2067,17 @@ var Dav = class {
       const rights = entry.find("current-user-privilege-set");
       const readOnly = !!rights && !rights.all("privilege").some((p) => p.find("all") || p.find("write") || p.find("write-content"));
       const url = address(list.at, entry.value("href")).replace(/\/?$/, "/");
-      if (!books.some((b) => b.url === url))
-        books.push({
+      if (!books.some((b) => b.url === url)) {
+        const book = {
           url,
           title: entry.value("displayname") || (contacts ? "通讯录" : "日历"),
           contacts,
           readOnly
-        });
+        };
+        const color = entry.find("calendar-color", APPLE)?.text.trim();
+        if (!contacts && color && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color)) book.color = color.slice(0, 7);
+        books.push(book);
+      }
     }
     if (!books.length) throw Error("未发现可用的日历或通讯录");
     return books;
@@ -2752,11 +2759,18 @@ function fingerprint(e) {
 function assertCalendar(user, book, cal, state) {
   const key = accountKey(user, book);
   const b = cal.binding();
-  if (book.readOnly || b.type !== "caldav" || key !== b.key || key !== state.key || b.id <= 0 || state.calendarId !== b.id)
+  if (book.readOnly || b.type !== "caldav" && b.type !== "local" || b.type !== (state.calendarType ?? "caldav") || key !== b.key || key !== state.key || b.id <= 0 || state.calendarId !== b.id)
     throw Error("独立 iCloud 日历身份不匹配，已停止");
 }
 function newSnapshot(user, book, cal) {
-  const s = { key: accountKey(user, book), calendarId: cal.binding().id, links: [], pending: [] };
+  const binding = cal.binding();
+  const s = {
+    key: accountKey(user, book),
+    calendarId: binding.id,
+    calendarType: binding.type === "local" ? "local" : "caldav",
+    links: [],
+    pending: []
+  };
   assertCalendar(user, book, cal, s);
   return s;
 }
@@ -2766,6 +2780,8 @@ var CalendarSync = class {
     this.book = book;
     this.cal = cal;
     this.store = store;
+    __publicField(this, "dav");
+    __publicField(this, "observed", "");
     this.dav = new Dav(wire);
   }
   // Create directly in the selected iCloud collection, then pull through the normal sync path.
@@ -2811,15 +2827,41 @@ var CalendarSync = class {
     state.pending = state.pending.filter((p) => p.url !== url);
     this.store.save(state);
   }
-  async run(state) {
+  // Only compare local rows. Repeated unsupported rows must not trigger a DAV loop.
+  localVersion(rows) {
+    return JSON.stringify(rows.slice().sort((a, b) => a.id - b.id).map((e) => [e.id, e.uid, fingerprint(e)]));
+  }
+  async localChanged(state) {
     assertCalendar(this.user, this.book, this.cal, state);
-    const counts = { pulled: 0, pushed: 0, skipped: 0, conflicts: 0, missing: 0 };
+    return this.localVersion(await this.cal.list()) !== this.observed;
+  }
+  async run(state, enabled = () => true) {
+    const checkEnabled = () => {
+      if (!enabled()) throw Error("日历同步已暂停");
+    };
+    checkEnabled();
+    assertCalendar(this.user, this.book, this.cal, state);
     const locals = await this.cal.list();
+    const counts = {
+      pulled: 0,
+      pushed: 0,
+      skipped: 0,
+      conflicts: 0,
+      missing: 0,
+      localRows: locals.length,
+      unlinkedRows: 0,
+      remoteUnsupported: 0,
+      editUnsupported: 0,
+      identifiedRows: 0,
+      protectedRows: 0,
+      invalidRows: 0
+    };
     const byId = new Map(locals.map((e) => [e.id, e]));
     const byUrl = new Map(state.links.map((l) => [l.url, l]));
     const used = new Set(state.links.map((l) => l.id));
     if (byId.size !== locals.length || locals.some((e) => e.id <= 0) || used.size !== state.links.length || byUrl.size !== state.links.length)
       throw Error("重复日程映射，未执行同步");
+    checkEnabled();
     const index = await this.dav.index(this.book);
     const need = [];
     for (const [url, tag] of index) {
@@ -2827,7 +2869,9 @@ var CalendarSync = class {
       const local = link && byId.get(link.id);
       if (!link || link.etag !== tag || local && fingerprint(local) !== link.base) need.push(url);
     }
+    checkEnabled();
     const changes = await this.dav.fetch(this.book, need);
+    checkEnabled();
     const check = await this.cal.list();
     assertCalendar(this.user, this.book, this.cal, state);
     if (check.length !== locals.length || check.some((e) => {
@@ -2848,29 +2892,35 @@ var CalendarSync = class {
       }
       if (!index.has(link.url)) {
         if (!link.etag) {
+          checkEnabled();
           if (!local || local.uid || !await this.dav.gone(this.book, link.url)) {
             counts.conflicts++;
             continue;
           }
           const retry = eventData("", { ...local, uid: link.uid });
+          checkEnabled();
           link.etag = await this.dav.write(this.book, link.url, "*", retry);
           link.base = fingerprint(local);
           this.store.save(state);
           counts.pushed++;
           continue;
         }
+        checkEnabled();
         if (local && fingerprint(local) !== link.base || !await this.dav.gone(this.book, link.url)) {
           counts.conflicts++;
           continue;
         }
         if (local) {
           assertCalendar(this.user, this.book, this.cal, state);
+          checkEnabled();
           const latest = (await this.cal.list()).find((e) => e.id === local.id);
           if (!latest || fingerprint(latest) !== link.base || latest.uid !== local.uid) {
             counts.conflicts++;
             continue;
           }
+          checkEnabled();
           await this.cal.remove(local.id);
+          byId.delete(local.id);
           counts.pulled++;
         }
         remove(link);
@@ -2895,7 +2945,7 @@ var CalendarSync = class {
       try {
         event = parseEvent(item.body);
       } catch {
-        counts.skipped++;
+        counts.remoteUnsupported++;
         continue;
       }
       if (link && local) {
@@ -2916,10 +2966,11 @@ var CalendarSync = class {
           try {
             data = eventData(item.body, { ...local, uid: link.uid });
           } catch {
-            counts.skipped++;
+            counts.editUnsupported++;
             continue;
           }
           assertCalendar(this.user, this.book, this.cal, state);
+          checkEnabled();
           link.etag = await this.dav.write(this.book, item.url, link.etag, data);
           link.base = fingerprint(local);
           counts.pushed++;
@@ -2928,7 +2979,9 @@ var CalendarSync = class {
         } else {
           assertCalendar(this.user, this.book, this.cal, state);
           event.id = link.id;
+          checkEnabled();
           await this.cal.update(event);
+          byId.set(event.id, event);
           link.base = fingerprint(event);
           link.etag = item.etag;
           counts.pulled++;
@@ -2944,8 +2997,10 @@ var CalendarSync = class {
           continue;
         }
         assertCalendar(this.user, this.book, this.cal, state);
+        checkEnabled();
         const id = matches[0]?.id || await this.cal.insert(event);
         if (id <= 0 || used.has(id)) throw Error("系统未确认新日程");
+        if (!matches.length) byId.set(id, { ...event, id });
         seen.add(event.uid);
         used.add(id);
         state.links.push({ url: item.url, etag: item.etag, uid: event.uid, id, base: fingerprint(event) });
@@ -2955,8 +3010,13 @@ var CalendarSync = class {
     this.store.save(state);
     for (const local of locals) {
       if (used.has(local.id)) continue;
-      if (local.uid || local.repeat || local.protectedFields) {
-        counts.skipped++;
+      counts.unlinkedRows++;
+      if (local.repeat || local.protectedFields) {
+        counts.protectedRows++;
+        continue;
+      }
+      if (local.uid) {
+        counts.identifiedRows++;
         continue;
       }
       assertCalendar(this.user, this.book, this.cal, state);
@@ -2966,25 +3026,29 @@ var CalendarSync = class {
       try {
         data = eventData("", { ...local, uid });
       } catch {
-        counts.skipped++;
+        counts.invalidRows++;
         continue;
       }
       const row = { url, uid, id: local.id, base: fingerprint(local), etag: "" };
       state.links.push(row);
       this.store.save(state);
+      checkEnabled();
       row.etag = await this.dav.write(this.book, url, "*", data);
       this.store.save(state);
       counts.pushed++;
     }
+    counts.skipped = counts.remoteUnsupported + counts.editUnsupported + counts.identifiedRows + counts.protectedRows + counts.invalidRows;
     counts.missing = state.pending.length;
     this.store.save(state);
+    this.observed = this.localVersion([...byId.values()]);
     return counts;
   }
 };
 var Contacts = class {
   constructor(book, wire) {
     this.book = book;
-    this.cache = /* @__PURE__ */ new Map();
+    __publicField(this, "cache", /* @__PURE__ */ new Map());
+    __publicField(this, "dav");
     if (!book.contacts) throw Error("请选择独立的 iCloud 通讯录");
     this.dav = new Dav(wire);
   }

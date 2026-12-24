@@ -1,6 +1,7 @@
 export interface Book {
   url: string
   title: string
+  color?: string
   contacts: boolean
   readOnly: boolean
 }
@@ -73,6 +74,7 @@ export interface Link {
 export interface Snapshot {
   key: string
   calendarId: number
+  calendarType?: 'caldav' | 'local'
   links: Link[]
   pending: Link[]
 }
@@ -82,6 +84,15 @@ export interface Report {
   skipped: number
   conflicts: number
   missing: number
+}
+export interface CalendarReport extends Report {
+  localRows: number
+  unlinkedRows: number
+  remoteUnsupported: number
+  editUnsupported: number
+  identifiedRows: number
+  protectedRows: number
+  invalidRows: number
 }
 export interface StateStore {
   save(state: Snapshot): void

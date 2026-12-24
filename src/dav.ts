@@ -3,6 +3,7 @@ import type { Book, Item, Transport, Reply } from './model'
 
 const DAV = 'DAV:'
 const CAL = 'urn:ietf:params:xml:ns:caldav'
+const APPLE = 'http://apple.com/ns/ical/'
 const CARD = 'urn:ietf:params:xml:ns:carddav'
 const ns = ' xmlns:d="DAV:" xmlns:c="' + CAL + '" xmlns:a="' + CARD + '"'
 const propfind = (fields: string) => '<d:propfind' + ns + '><d:prop>' + fields + '</d:prop></d:propfind>'
@@ -150,7 +151,8 @@ export class Dav {
     if (!href) throw Error('账户没有对应的 DAV 服务')
     const list = await this.props(
       address(res.at, href),
-      '<d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/>',
+      '<d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/>' +
+        (contacts ? '' : '<ic:calendar-color xmlns:ic="' + APPLE + '"/>'),
       '1'
     )
     const books: Book[] = []
@@ -163,13 +165,17 @@ export class Dav {
         !!rights &&
         !rights.all('privilege').some((p) => p.find('all') || p.find('write') || p.find('write-content'))
       const url = address(list.at, entry.value('href')).replace(/\/?$/, '/')
-      if (!books.some((b) => b.url === url))
-        books.push({
+      if (!books.some((b) => b.url === url)) {
+        const book: Book = {
           url,
           title: entry.value('displayname') || (contacts ? '通讯录' : '日历'),
           contacts,
           readOnly
-        })
+        }
+        const color = entry.find('calendar-color', APPLE)?.text.trim()
+        if (!contacts && color && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color)) book.color = color.slice(0, 7)
+        books.push(book)
+      }
     }
     if (!books.length) throw Error('未发现可用的日历或通讯录')
     return books

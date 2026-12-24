@@ -1,4 +1,4 @@
-import type { NativeCalendar, StateStore, Book, Snapshot, Item, Person, AddressBook, Report, Transport } from './model';
+import type { NativeCalendar, StateStore, Book, Snapshot, Item, Person, AddressBook, CalendarReport, Transport } from './model';
 export * from './model';
 export * from './cache';
 export * from './group';
@@ -13,10 +13,13 @@ export declare class CalendarSync {
     private cal;
     private store;
     private dav;
+    private observed;
     constructor(user: string, book: Book, wire: Transport, cal: NativeCalendar, store: StateStore);
     create(state: Snapshot, title: string, when: string, minutes: number, uuid: string): Promise<void>;
     confirmDeletion(state: Snapshot, url: string): Promise<void>;
-    run(state: Snapshot): Promise<Report>;
+    private localVersion;
+    localChanged(state: Snapshot): Promise<boolean>;
+    run(state: Snapshot, enabled?: () => boolean): Promise<CalendarReport>;
 }
 export declare class Contacts {
     private book;

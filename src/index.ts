@@ -10,7 +10,7 @@ import type {
   Item,
   Person,
   AddressBook,
-  Report,
+  CalendarReport,
   Transport
 } from './model'
 export * from './model'
@@ -44,7 +44,8 @@ function assertCalendar(user: string, book: Book, cal: NativeCalendar, state: Sn
   const b = cal.binding()
   if (
     book.readOnly ||
-    b.type !== 'caldav' ||
+    (b.type !== 'caldav' && b.type !== 'local') ||
+    b.type !== (state.calendarType ?? 'caldav') ||
     key !== b.key ||
     key !== state.key ||
     b.id <= 0 ||
@@ -53,13 +54,21 @@ function assertCalendar(user: string, book: Book, cal: NativeCalendar, state: Sn
     throw Error('独立 iCloud 日历身份不匹配，已停止')
 }
 export function newSnapshot(user: string, book: Book, cal: NativeCalendar): Snapshot {
-  const s = { key: accountKey(user, book), calendarId: cal.binding().id, links: [], pending: [] }
+  const binding = cal.binding()
+  const s: Snapshot = {
+    key: accountKey(user, book),
+    calendarId: binding.id,
+    calendarType: binding.type === 'local' ? 'local' : 'caldav',
+    links: [],
+    pending: []
+  }
   assertCalendar(user, book, cal, s)
   return s
 }
 
 export class CalendarSync {
   private dav: Dav
+  private observed = ''
   constructor(
     private user: string,
     private book: Book,
@@ -128,10 +137,26 @@ export class CalendarSync {
     state.pending = state.pending.filter((p) => p.url !== url)
     this.store.save(state)
   }
-  async run(state: Snapshot): Promise<Report> {
+  // Only compare local rows. Repeated unsupported rows must not trigger a DAV loop.
+  private localVersion(rows: Appointment[]): string {
+    return JSON.stringify(rows.slice().sort((a, b) => a.id - b.id).map((e) => [e.id, e.uid, fingerprint(e)]))
+  }
+  async localChanged(state: Snapshot): Promise<boolean> {
     assertCalendar(this.user, this.book, this.cal, state)
-    const counts: Report = { pulled: 0, pushed: 0, skipped: 0, conflicts: 0, missing: 0 }
+    return this.localVersion(await this.cal.list()) !== this.observed
+  }
+  async run(state: Snapshot, enabled: () => boolean = () => true): Promise<CalendarReport> {
+    const checkEnabled = () => {
+      if (!enabled()) throw Error('日历同步已暂停')
+    }
+    checkEnabled()
+    assertCalendar(this.user, this.book, this.cal, state)
     const locals = await this.cal.list()
+    const counts: CalendarReport = {
+      pulled: 0, pushed: 0, skipped: 0, conflicts: 0, missing: 0,
+      localRows: locals.length, unlinkedRows: 0, remoteUnsupported: 0, editUnsupported: 0,
+      identifiedRows: 0, protectedRows: 0, invalidRows: 0
+    }
     const byId = new Map(locals.map((e) => [e.id, e]))
     const byUrl = new Map(state.links.map((l) => [l.url, l]))
     const used = new Set(state.links.map((l) => l.id))
@@ -142,6 +167,7 @@ export class CalendarSync {
       byUrl.size !== state.links.length
     )
       throw Error('重复日程映射，未执行同步')
+    checkEnabled()
     const index = await this.dav.index(this.book)
     const need: string[] = []
     for (const [url, tag] of index) {
@@ -149,8 +175,10 @@ export class CalendarSync {
       const local = link && byId.get(link.id)
       if (!link || link.etag !== tag || (local && fingerprint(local) !== link.base)) need.push(url)
     }
+    checkEnabled()
     const changes = await this.dav.fetch(this.book, need)
     // A DAV round trip may take seconds. Stop if the user changed any row while it ran.
+    checkEnabled()
     const check = await this.cal.list()
     assertCalendar(this.user, this.book, this.cal, state)
     if (
@@ -175,29 +203,35 @@ export class CalendarSync {
       if (!index.has(link.url)) {
         if (!link.etag) {
           // An interrupted creation keeps its original URL so a retry cannot create a second event.
+          checkEnabled()
           if (!local || local.uid || !(await this.dav.gone(this.book, link.url))) {
             counts.conflicts++
             continue
           }
           const retry = eventData('', { ...local, uid: link.uid })
+          checkEnabled()
           link.etag = await this.dav.write(this.book, link.url, '*', retry)
           link.base = fingerprint(local)
           this.store.save(state)
           counts.pushed++
           continue
         }
+        checkEnabled()
         if ((local && fingerprint(local) !== link.base) || !(await this.dav.gone(this.book, link.url))) {
           counts.conflicts++
           continue
         }
         if (local) {
           assertCalendar(this.user, this.book, this.cal, state)
+          checkEnabled()
           const latest = (await this.cal.list()).find((e) => e.id === local.id)
           if (!latest || fingerprint(latest) !== link.base || latest.uid !== local.uid) {
             counts.conflicts++
             continue
           }
+          checkEnabled()
           await this.cal.remove(local.id)
+          byId.delete(local.id)
           counts.pulled++
         }
         remove(link)
@@ -222,7 +256,7 @@ export class CalendarSync {
       try {
         event = parseEvent(item.body)
       } catch {
-        counts.skipped++
+        counts.remoteUnsupported++
         continue
       }
       if (link && local) {
@@ -243,10 +277,11 @@ export class CalendarSync {
           try {
             data = eventData(item.body, { ...local, uid: link.uid })
           } catch {
-            counts.skipped++
+            counts.editUnsupported++
             continue
           }
           assertCalendar(this.user, this.book, this.cal, state)
+          checkEnabled()
           link.etag = await this.dav.write(this.book, item.url, link.etag, data)
           link.base = fingerprint(local)
           counts.pushed++
@@ -255,7 +290,9 @@ export class CalendarSync {
         } else {
           assertCalendar(this.user, this.book, this.cal, state)
           event.id = link.id
+          checkEnabled()
           await this.cal.update(event)
+          byId.set(event.id, event)
           link.base = fingerprint(event)
           link.etag = item.etag
           counts.pulled++
@@ -271,8 +308,10 @@ export class CalendarSync {
           continue
         }
         assertCalendar(this.user, this.book, this.cal, state)
+        checkEnabled()
         const id = matches[0]?.id || (await this.cal.insert(event))
         if (id <= 0 || used.has(id)) throw Error('系统未确认新日程')
+        if (!matches.length) byId.set(id, { ...event, id })
         seen.add(event.uid)
         used.add(id)
         state.links.push({ url: item.url, etag: item.etag, uid: event.uid, id, base: fingerprint(event) })
@@ -282,8 +321,13 @@ export class CalendarSync {
     this.store.save(state)
     for (const local of locals) {
       if (used.has(local.id)) continue
-      if (local.uid || local.repeat || local.protectedFields) {
-        counts.skipped++
+      counts.unlinkedRows++
+      if (local.repeat || local.protectedFields) {
+        counts.protectedRows++
+        continue
+      }
+      if (local.uid) {
+        counts.identifiedRows++
         continue
       }
       assertCalendar(this.user, this.book, this.cal, state)
@@ -294,18 +338,22 @@ export class CalendarSync {
       try {
         data = eventData('', { ...local, uid })
       } catch {
-        counts.skipped++
+        counts.invalidRows++
         continue
       }
       const row: Link = { url, uid, id: local.id, base: fingerprint(local), etag: '' }
       state.links.push(row)
       this.store.save(state)
+      checkEnabled()
       row.etag = await this.dav.write(this.book, url, '*', data)
       this.store.save(state)
       counts.pushed++
     }
+    counts.skipped = counts.remoteUnsupported + counts.editUnsupported + counts.identifiedRows +
+      counts.protectedRows + counts.invalidRows
     counts.missing = state.pending.length
     this.store.save(state)
+    this.observed = this.localVersion([...byId.values()])
     return counts
   }
 }
