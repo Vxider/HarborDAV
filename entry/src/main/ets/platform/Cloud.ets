@@ -12,6 +12,7 @@ export interface Login {
   contactUrl?: string
   groupUrl?: string
   background?: boolean
+  intervalMinutes?: number
 }
 
 function aliasMap(): asset.AssetMap {

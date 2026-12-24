@@ -1,23 +1,124 @@
+import { BusinessError } from '@kit.BasicServicesKit'
+import { hilog } from '@kit.PerformanceAnalysisKit'
 import { common } from '@kit.AbilityKit'
 import { workScheduler } from '@kit.BackgroundTasksKit'
 import { AddressBook, Book, Cache, Contacts, Dav, CalendarSync, syncGroup } from '../core/index'
 import { AppleWire, Login } from './Cloud'
 import { openVault } from './Vault'
-import { openGroup } from './Group'
 import { openCalendar } from './Calendar'
+
+import { openGroup } from './Group'
 import { CONTACT_GROUP } from './Mode'
 
 export const JOB: number = 39107
-export async function schedule(ctx: common.Context, enabled: boolean): Promise<void> {
-  const tasks = await workScheduler.obtainAllWorks()
-  const current = tasks.find((w: workScheduler.WorkInfo) => w.workId === JOB)
-  if (!enabled && current) workScheduler.stopWork(current, true)
-  if (enabled && !current) {
-    workScheduler.startWork({ workId: JOB, bundleName: ctx.applicationInfo.name, abilityName: 'SyncWorker',
-      networkType: workScheduler.NetworkType.NETWORK_TYPE_ANY, repeatCycleTime: 7200000, isRepeat: true, isPersisted: true })
+export const INTERVALS: number[] = [15, 30, 60, 120, 240, 360, 720]
+export const DEFAULT_INTERVAL: number = 120
+
+export function isCalendarJob(id: number): boolean {
+  return id === JOB || id === JOB + 1
+}
+
+// Verify the replacement before retiring the old task. Reusing an ID immediately
+// after stopWork can race with removal by the scheduler.
+export async function schedule(ctx: common.Context, enabled: boolean, minutes: number = DEFAULT_INTERVAL): Promise<number> {
+  if (!INTERVALS.includes(minutes)) throw new Error('不支持此同步间隔')
+  const tasks = (await workScheduler.obtainAllWorks()).filter((w: workScheduler.WorkInfo) => isCalendarJob(w.workId))
+  if (!enabled) {
+    for (const w of tasks) workScheduler.stopWork(w, true)
+    return 0
+  }
+  const requested = Math.max(30, minutes)
+  const same = tasks.find((w: workScheduler.WorkInfo) => w.repeatCycleTime === requested * 60000)
+  const current = same ?? tasks[0]
+  for (const w of tasks) {
+    if (w.workId !== current.workId) workScheduler.stopWork(w, true)
+  }
+  if (same) return requested
+  const id = current?.workId === JOB ? JOB + 1 : JOB
+  const work: workScheduler.WorkInfo = {
+    workId: id, bundleName: ctx.applicationInfo.name, abilityName: 'SyncWorker',
+    networkType: workScheduler.NetworkType.NETWORK_TYPE_ANY, repeatCycleTime: requested * 60000,
+    isRepeat: true, isPersisted: true
+  }
+  let started = false
+  try {
+    workScheduler.startWork(work)
+    started = true
+    const registered = await workScheduler.getWorkStatus(id)
+    const actual = (registered.repeatCycleTime ?? 0) / 60000
+    if (registered.workId !== id || !INTERVALS.includes(actual)) throw new Error('未能核实系统任务')
+    if (current) workScheduler.stopWork(current, true)
+    hilog.info(0x0001, 'HDCalendarJob', 'registered minutes=%{public}d', actual)
+    return actual
+  } catch (e) {
+    if (started) workScheduler.stopWork(work, true)
+    const code = (e as BusinessError).code ?? 0
+    hilog.warn(0x0001, 'HDCalendarJob', 'minutes=%{public}d code=%{public}d', requested, code)
+    if (current?.repeatCycleTime) return current.repeatCycleTime / 60000
+    if (!started && requested < DEFAULT_INTERVAL && (code === 9700005 || code === 9700004 || code === 401)) {
+      return schedule(ctx, true, DEFAULT_INTERVAL)
+    }
+    throw new Error('后台任务未注册（' + code + '），请检查系统后台运行设置')
   }
 }
 
+// Store the URL list in the encrypted vault, outside the size-limited login asset.
+export function calendarSelectionKey(login: Login): string {
+  return 'calendar-selection:' + login.user.trim().toLowerCase()
+}
+
+export function calendarTimeKey(login: Login): string {
+  return 'last-calendar-sync:' + login.user.trim().toLowerCase()
+}
+
+function catalogKey(login: Login, contacts: boolean): string {
+  const kind = contacts ? (login.china ? 'contacts-cn' : 'contacts') : 'calendars'
+  return 'catalog-v1:' + kind + ':' + login.user.trim().toLowerCase()
+}
+
+export function addressChoiceKey(login: Login): string {
+  return 'selected:' + catalogKey(login, true)
+}
+
+// Cached metadata is for display only. Confirm the collection and its access
+// rights with DAV before allowing a new binding or a contact review.
+export function cachedBooks(cache: Cache, login: Login, contacts: boolean): Book[] {
+  const data = cache.get(catalogKey(login, contacts))
+  if (!data) return []
+  try {
+    const books = JSON.parse(data) as Book[]
+    if (!Array.isArray(books)) return []
+    const seen = new Set<string>()
+    for (const book of books) {
+      if (!book || book.contacts !== contacts || typeof book.readOnly !== 'boolean' ||
+        typeof book.title !== 'string' || typeof book.url !== 'string' ||
+        !book.url.startsWith('https://') || seen.has(book.url) ||
+        (book.color !== undefined && !/^#[0-9a-f]{6}$/i.test(book.color))) return []
+      seen.add(book.url)
+    }
+    return books
+  } catch (e) { return [] }
+}
+
+export function saveBooks(cache: Cache, login: Login, contacts: boolean, books: Book[]): void {
+  if (!books.length) return
+  const key = catalogKey(login, contacts)
+  const data = JSON.stringify(books)
+  if (cache.get(key) !== data) cache.set(key, data)
+}
+
+export function clearCatalogs(cache: Cache, login: Login): void {
+  cache.drop(catalogKey(login, false))
+  cache.drop(catalogKey(login, true))
+  cache.drop(addressChoiceKey(login))
+}
+
+export function selectedCalendars(cache: Cache, login: Login): string[] {
+  const saved = cache.get(calendarSelectionKey(login))
+  if (saved === undefined) return login.calendarUrl ? [login.calendarUrl] : []
+  const urls = JSON.parse(saved) as string[]
+  return Array.from(new Set<string>(urls))
+}
 export interface CachedBook { user: string; book: Book; time: number }
 export interface View { data: AddressBook; status: string }
 export function cached(cache: Cache, login: Login, book: Book): AddressBook {
@@ -51,26 +152,22 @@ export async function refreshContacts(ctx: common.Context, login: Login, book: B
 export async function backgroundRefresh(ctx: common.Context, wire: AppleWire, login: Login): Promise<void> {
   const cache = await openVault(ctx)
   const dav = new Dav(wire)
-  const report: string[] = []
-  if (login.contactUrl) {
-    try {
-      const books = await dav.discover(true, login.china)
-      const book = books.find((b: Book) => b.url === login.contactUrl)
-      if (!book) throw new Error('未发现通讯录')
-      const view = await refreshContacts(ctx, login, book, wire, false)
-      report.push('通讯录 ' + view.data.people.length + ' 人 · ' + view.status)
-    } catch (e) { report.push('通讯录未完成，请在前台重试') }
+  const urls = selectedCalendars(cache, login)
+  if (urls.length > 0) {
+    const books = await dav.discover(false, login.china)
+    saveBooks(cache, login, false, books)
+    let done = 0
+    for (const url of urls) {
+      wire.ensureActive()
+      const book = books.find((b: Book) => b.url === url)
+      if (!book || book.readOnly) continue
+      try {
+        const session = await openCalendar(ctx, login.user, book, true)
+        const sync = new CalendarSync(login.user, book, wire, session.calendar, session.store)
+        await sync.run(session.state)
+        done++
+      } catch (e) { wire.ensureActive() }
+    }
+    if (done === urls.length) cache.set(calendarTimeKey(login), String(Date.now()))
   }
-  if (login.calendarUrl) {
-    try {
-      const books = await dav.discover(false, login.china)
-      const book = books.find((b: Book) => b.url === login.calendarUrl)
-      if (!book || book.readOnly) throw new Error('未发现可写日历')
-      const session = await openCalendar(ctx,login.user,book,true)
-      const sync = new CalendarSync(login.user,book,wire,session.calendar,session.store)
-      const r = await sync.run(session.state)
-      report.push('日历下载 ' + r.pulled + '  回写 ' + r.pushed + '  冲突 ' + r.conflicts)
-    } catch (e) { report.push('日历未完成，请在前台重试') }
-  }
-  cache.set('background', new Date().toLocaleString() + '  ' + report.join(' / '))
 }

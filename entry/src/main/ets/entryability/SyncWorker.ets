@@ -1,5 +1,5 @@
 import { workScheduler, WorkSchedulerExtensionAbility } from '@kit.BackgroundTasksKit'
-import { JOB, backgroundRefresh } from '../platform/Refresh'
+import { isCalendarJob, backgroundRefresh } from '../platform/Refresh'
 import { AppleWire, recall } from '../platform/Cloud'
 import { exclusive } from '../platform/Vault'
 
@@ -7,7 +7,7 @@ export default class SyncWorker extends WorkSchedulerExtensionAbility {
   private wire?: AppleWire
   private stopped: boolean = false
   onWorkStart(work: workScheduler.WorkInfo): void {
-    if (work.workId !== JOB) return
+    if (!isCalendarJob(work.workId)) return
     this.stopped = false
     exclusive(this.context, async () => {
       const login = await recall()
@@ -19,7 +19,7 @@ export default class SyncWorker extends WorkSchedulerExtensionAbility {
     }).catch(() => { /* Locked, busy or interrupted. Retry on the next scheduled run. */ })
   }
   onWorkStop(work: workScheduler.WorkInfo): void {
-    if (work.workId !== JOB) return
+    if (!isCalendarJob(work.workId)) return
     this.stopped = true
     this.wire?.cancel()
   }
