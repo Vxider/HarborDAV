@@ -89,10 +89,10 @@ class Server {
     throw Error('unexpected method')
   }
 }
-function fixture() {
+function fixture(type = 'caldav') {
   const wire = new Server()
   let next = 0
-  const binding = { id: 5, type: 'caldav', key: accountKey(user, book) }
+  const binding = { id: 5, type, key: accountKey(user, book) }
   const cal = {
     rows: new Map(),
     binding: () => binding,
@@ -303,19 +303,58 @@ test('isolated contact CRUD and stale etag protection', async () => {
   assert.equal((await contacts.refresh()).people.length, 1)
   assert.throws(() => new Contacts(book, wire))
 })
-test('contact permissions follow the selected build mode; no default calendar access', () => {
+test('calendar and contact permissions match the selected build mode', () => {
   const manifest = JSON.parse(readFileSync('entry/src/main/module.json5'))
-  const config=readFileSync('entry/src/main/ets/platform/Mode.ets','utf8')
-  const group=config.includes('CONTACT_GROUP: boolean = true')
-  const probe = config.includes(
-    'CONTACT_PROBE: boolean = true'
-  )
+  const config = readFileSync('entry/src/main/ets/platform/Mode.ets', 'utf8')
+  const enabled = (name) => {
+    const flag = config.match(new RegExp(name + ': boolean = (true|false)'))
+    assert.ok(flag, 'Missing build flag ' + name)
+    return flag[1] === 'true'
+  }
+  const contacts = enabled('CONTACT_SYNC')
+  const probe = enabled('CONTACT_PROBE')
+  assert.ok(!(contacts && probe))
+  const calendar = enabled('FULL_CALENDAR') ? 'WHOLE_CALENDAR' : 'CALENDAR'
+  const expected = ['INTERNET', 'READ_' + calendar, 'WRITE_' + calendar]
+  if (contacts || probe) expected.push('READ_CONTACTS')
+  if (contacts) expected.push('WRITE_CONTACTS')
   assert.deepEqual(
-    manifest.module.requestPermissions.map((p) => p.name).filter((p) => p.includes('CONTACT')),
-    group ? ['ohos.permission.READ_CONTACTS','ohos.permission.WRITE_CONTACTS'] : probe ? ['ohos.permission.READ_CONTACTS'] : []
+    manifest.module.requestPermissions.map((p) => p.name).sort(),
+    expected.map((name) => 'ohos.permission.' + name).sort()
   )
+})
+
+test('a local calendar syncs only through its own binding and notices subsequent edits', async () => {
   const source = readFileSync('entry/src/main/ets/platform/Calendar.ets', 'utf8')
-  assert.doesNotMatch(source, /\.getCalendar\(|CalendarType\.LOCAL|\.deleteCalendar\(/)
+  assert.doesNotMatch(source, /\.getCalendar\(|\.deleteCalendar\(/)
+  const { run, sync, state, cal, binding, wire } = fixture('local')
+  assert.equal(state.calendarType, 'local')
+  assert.equal((await run()).pulled, 1)
+  assert.equal(await sync.localChanged(state), false)
+  cal.rows.get(1).title = '手机修改'
+  assert.equal(await sync.localChanged(state), true)
+  assert.equal((await run()).pushed, 1)
+  assert.equal(await sync.localChanged(state), false)
+  binding.type = 'caldav'
+  wire.requests.length = 0
+  await assert.rejects(run(), /身份不匹配/)
+  assert.equal(wire.requests.length, 0)
+})
+
+test('turning off a calendar during download stops pending local writes', async () => {
+  const { wire, sync, state, cal } = fixture('local')
+  let enabled = true
+  const send = wire.send.bind(wire)
+  wire.send = async (...args) => {
+    if (args[1] === 'REPORT') enabled = false
+    return send(...args)
+  }
+  await assert.rejects(
+    sync.run(state, () => enabled),
+    /已暂停/
+  )
+  assert.equal(cal.rows.size, 0)
+  assert.deepEqual(state.links, [])
 })
 for (const committed of [true, false])
   test('interrupted PUT resumes without duplicate, accepted=' + committed, async () => {

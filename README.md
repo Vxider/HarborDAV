@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="AppScope/resources/base/media/harbor_calendar.png" width="88" height="88" alt="HarborDAV">
+  <img src="AppScope/resources/base/media/harbor_calendar.png" width="88" height="88" alt="云渡同步图标">
 </p>
 
-<h1 align="center">HarborDAV</h1>
+<h1 align="center">云渡同步 · HarborDAV</h1>
 
 <p align="center">
-  让鸿蒙系统日历显示独立的 iCloud 日历，逐项核对 iCloud 与系统通讯录的差异。
+  <strong>跨越生态，连接日常。</strong><br>
+  在鸿蒙设备上同步 iCloud 日历与通讯录。
 </p>
 
 <p align="center">
@@ -20,7 +21,7 @@
   <a href="https://github.com/Vxider/HarborDAV/issues">问题反馈</a>
 </p>
 
-HarborDAV 是一款鸿蒙原生客户端，通过 CalDAV 和 CardDAV 直连 iCloud。无需安卓兼容环境，也无需自行部署服务器。
+云渡同步是一款鸿蒙原生应用，通过 CalDAV 和 CardDAV 直连 iCloud。你可以在系统日历中查看和编辑日程，也可以手动核对 iCloud 与系统通讯录的差异。无需安卓兼容环境，也无需自行部署服务器。
 
 > [!IMPORTANT]
 > 目前仅提供源码，需自行构建和签名。协议层已通过模拟测试，HarmonyOS 26.0.1 调试包已完成构建、签名和真机安装。真机账户行为和真实 iCloud 同步仍待验证。**保存和删除操作会修改云端数据**，请先用测试账户和空白日历试用。
@@ -36,6 +37,8 @@ HarborDAV 是一款鸿蒙原生客户端，通过 CalDAV 和 CardDAV 直连 iClo
 **同步时机**　回到前台时立即刷新已启用的日历。应用在前台每 45 秒检查已同步日历的本地变化，检测到变化后自动同步对应日历。删除云端日程仍需逐条确认。
 
 **后台同步**　仅用于日历。可选 15 分钟、30 分钟、1、2、4、6 或 12 小时，默认 2 小时。15 分钟档在应用可运行时生效，系统后台任务按 30 分钟申请。若注册失败则保留已有任务，没有旧任务时尝试默认周期。系统间隔与所选值不同时会在下拉框下方提示。实际调度受省电策略、运行配额和网络影响。
+
+**跟随系统外观**　云渡同步自动使用系统的浅色或深色模式。切换系统外观时，页面、联系人核对面板和系统栏会一起更新。各本日历保留 iCloud 设置的颜色。
 
 **概览与详情**　折叠或窄屏时，首页直接显示各本日历的开关和「立即同步」，通讯录卡片中的「同步」打开核对弹窗。展开横屏时，点左侧「iCloud 通讯录」直接在右侧核对联系人。多本通讯录尚未选定时，先点选目标。切回日历后，再点通讯录可继续之前的筛选和核对进度。
 
@@ -67,7 +70,7 @@ cd HarborDAV
 
 ### 2. 连接 iCloud
 
-1. 开启 Apple 账户双重认证，在 [Apple 账户网站](https://account.apple.com/) 的「登录和安全」中为 HarborDAV [生成 App 专用密码](https://support.apple.com/zh-cn/102654)。
+1. 开启 Apple 账户双重认证，在 [Apple 账户网站](https://account.apple.com/) 的「登录和安全」中为云渡同步[生成 App 专用密码](https://support.apple.com/zh-cn/102654)。
 2. 在手机上输入 Apple 账户邮箱和专用密码。请勿输入账户主密码。
 3. 根据 iCloud 账户所属地区设置「中国大陆 iCloud 通讯录」，然后点「发现日历与通讯录」。该开关只影响通讯录的服务发现地址。
 
@@ -79,10 +82,10 @@ cd HarborDAV
 
 ### 3. 验证第一条日程
 
-1. 在 Apple 设备的 iCloud 下创建空白日历 `HarborDAV 测试`，添加一条普通日程。
-2. 在 HarborDAV 中打开该日历右侧的同步开关，授予日历权限。检查系统日历中是否出现独立的「iCloud · HarborDAV 测试」账户和这条日程。
-3. 在系统日历中修改该日程的标题，回到 HarborDAV 等待自动同步完成，在 Apple 设备上核对修改。
-4. 在系统日历新建一条普通日程，选择刚绑定的日历并保存。返回 HarborDAV 后在 Apple 端核对。
+1. 在 Apple 设备的 iCloud 下创建空白日历 `云渡测试`，添加一条普通日程。
+2. 在桌面打开「云渡」，开启该日历右侧的同步开关，授予日历权限。检查系统日历中是否出现独立的「iCloud · 云渡测试」账户和这条日程。
+3. 在系统日历中修改该日程的标题，回到云渡同步，等待自动同步完成，在 Apple 设备上核对修改。
+4. 在系统日历新建一条普通日程，选择刚绑定的日历并保存。返回云渡同步后在 Apple 端核对。
 
 如果系统中没有出现独立账户，请暂停测试，避免把日程保存到「本机」。通讯录可单独点「同步」，用测试名片验证。更多场景见[真机验收清单](docs/device.md)。
 
@@ -105,14 +108,14 @@ cd HarborDAV
 
 ## 日历权限
 
-**为什么在系统日历里新建的日程没有上传？** 基础权限只允许 HarborDAV 访问自己写入的日程。即使选中了同一本日历，系统应用创建的日程也可能不可见。从系统日历新建需要完整权限版。
+**为什么在系统日历里新建的日程没有上传？** 基础权限只允许云渡同步访问自己写入的日程。即使选中了同一本日历，系统应用创建的日程也可能不可见。从系统日历新建需要完整权限版。
 
 | 构建模式 | 权限 | 范围 |
 | --- | --- | --- |
-| `basic` | `READ_CALENDAR`、`WRITE_CALENDAR` | 同步 HarborDAV 写入的日程 |
+| `basic` | `READ_CALENDAR`、`WRITE_CALENDAR` | 仅限应用写入的日程 |
 | `full`（当前配置） | `READ_WHOLE_CALENDAR`、`WRITE_WHOLE_CALENDAR` | 用于同步从系统日历直接新建的日程。程序仍只处理绑定账户中的事件 |
 
-完整模式需要与包名对应的受限权限授权、匹配的签名和用户授权。完整权限无法保证系统日历将第三方账户列为新建目标。若旧 CalDAV 账户不可选，请在 HarborDAV 切换到本地日历。
+完整模式需要与包名对应的受限权限授权、匹配的签名和用户授权。完整权限无法保证系统日历将第三方账户列为新建目标。若旧 CalDAV 账户不可选，请在云渡同步中切换到本地日历。
 
 <details>
 <summary>开发者如何切换权限模式</summary>
@@ -140,7 +143,7 @@ node tools/permissions.mjs basic
 
 ### 删除和冲突如何处理？
 
-| 情况 | HarborDAV 的处理方式 |
+| 情况 | 处理方式 |
 | --- | --- |
 | 系统中读不到已同步日程 | 列出待确认项。只有逐条确认并重新核对云端版本后，才会删除 iCloud 日程 |
 | iCloud 日程消失 | 检查远端索引，再单独请求资源。确认返回 404 或 410 且本地未修改后，才移除系统副本 |
@@ -158,7 +161,7 @@ npm ci
 npm test
 ```
 
-`npm test` 会重新构建协议层，再运行[同步测试](tests/sync.test.mjs)和[分组与缓存测试](tests/group.test.mjs)，覆盖账户隔离、服务发现、版本冲突、删除保护和网络中断恢复。只需重新生成协议层时运行 `npm run build:core`。请修改 `src/` 下的源文件，避免直接编辑 `entry/src/main/ets/core/` 中的生成文件。
+`npm test` 会重新构建协议层，再运行[同步测试](tests/sync.test.mjs)、[联系人与缓存测试](tests/group.test.mjs)和[主题测试](tests/theme.test.mjs)，覆盖账户隔离、本地日历回写、联系人合并与删除保护、网络中断恢复、主题资源、文字对比度及模拟的系统外观切换。只需重新生成协议层时运行 `npm run build:core`。请修改 `src/` 下的源文件，避免直接编辑 `entry/src/main/ets/core/` 中的生成文件。
 
 <details>
 <summary>使用 OpenHarmony API 26 SDK 运行静态检查</summary>
@@ -192,7 +195,7 @@ node tools/check-sdk.mjs /path/to/sdk/ets
 
 ## 许可与归属
 
-HarborDAV 是独立项目，与 Apple、华为及 DAVx⁵、SyncCalendar 均无官方关联。项目未使用 DAVx⁵ 或 SyncCalendar 的代码和品牌素材。
+云渡同步是独立项目，与 Apple 和华为均无官方关联。
 
 原创代码与图标保留所有权利。源码公开供查阅，当前未授予额外的开源许可。第三方代码按各自许可证授权，完整文本见[第三方许可声明](entry/src/main/resources/rawfile/THIRD_PARTY_NOTICES.txt)。
 

@@ -2,7 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
-import { Cache, Contacts, parsePerson, personData, syncGroup } from '../entry/src/main/ets/core/index.js'
+import {
+  Cache,
+  ContactReview,
+  Contacts,
+  parsePerson,
+  personData,
+  syncGroup
+} from '../entry/src/main/ets/core/index.js'
 
 const user = 'test@example.org'
 const book = {
@@ -218,7 +225,7 @@ test('cache survives chunk boundaries, isolates identities, rolls back partial u
   assert.equal(cache.get('member:' + item.url), undefined)
   assert.equal(cache.get('legacy:cal-1.json'), long)
 })
-test('app declares scheduler, OS encryption and no in-app contact mutations', () => {
+test('app schedules background work, encrypts storage and routes contact changes through review', () => {
   const manifest = JSON.parse(readFileSync('entry/src/main/module.json5')).module
   assert.ok(manifest.extensionAbilities.some((a) => a.type === 'workScheduler' && !a.exported))
   const root = 'entry/src/main/ets/'
@@ -228,7 +235,11 @@ test('app declares scheduler, OS encryption and no in-app contact mutations', ()
     read('pages/Index'),
     /submit\(|contacts\.(remove|save)\(|删除联系人|新建联系人|编辑联系人/
   )
-  assert.doesNotMatch(read('platform/Group'), /deleteContact\(/)
+  assert.match(read('pages/Index'), /review\.deleteOne\(diff\.id, fresh\.people, fresh\.skipped/)
+  assert.match(
+    read('platform/Group'),
+    /await this\.read\(member\.key, member\.id\)[\s\S]*?contact\.deleteContact\(this\.ctx, member\.key\)/
+  )
   assert.match(read('platform/Refresh'), /isRepeat: true/)
   assert.match(read('entryability/SyncWorker'), /login\?\.background/)
 })
@@ -251,4 +262,75 @@ test('membership and edits are rechecked immediately before upload', async () =>
   f.device.read = async () => ({ ...f.members[0], key: 'different' })
   assert.equal((await f.run()).conflicts, 1)
   assert.equal(f.writes.length, 0)
+})
+
+test('deleting on the phone requires a fresh unchanged card and complete cloud scan', async () => {
+  const { cache, device, members } = setup()
+  const member = await device.add({ ...p, url: '', etag: '' })
+  const review = new ContactReview(cache, user, book, device)
+  const removed = []
+  device.remove = async (m) => removed.push(m.key)
+  const [diff] = await review.preview([], [])
+  assert.equal(diff.kind, '仅手机')
+  assert.equal(diff.canDelete, true)
+  const remove = (people = [], skipped = 0) => review.deleteOne(diff.id, people, skipped, assert.fail)
+  await assert.rejects(remove([], 1), /无法确认/)
+  await assert.rejects(remove([p]), /无法确认/)
+  members[0].person.job = '新职位'
+  await assert.rejects(remove(), /已变化/)
+  assert.deepEqual(removed, [])
+  members[0].person.job = p.job
+  await remove()
+  assert.deepEqual(removed, [member.key])
+  await assert.rejects(remove(), /无法确认/)
+})
+
+test('cloud deletion checks the current ETag, phone matches and address book permissions', async () => {
+  const { cache, device } = setup()
+  const review = new ContactReview(cache, user, book, device)
+  const removed = []
+  const remove = (person) => review.deleteOne(p.url, [person], 0, async (...args) => removed.push(args))
+  const [diff] = await review.preview([p], [item])
+  assert.equal(diff.canDelete, true)
+  await assert.rejects(remove({ ...p, etag: '"v2"' }), /已变化/)
+  await device.add(p)
+  await assert.rejects(remove(p), /已有此人/)
+  assert.deepEqual(removed, [])
+  device.list = async () => []
+  const readOnly = new ContactReview(cache, user, { ...book, readOnly: true }, device)
+  assert.equal((await readOnly.preview([p], [item]))[0].canDelete, false)
+  await assert.rejects(readOnly.deleteOne(p.url, [p], 0, assert.fail), /无法确认/)
+  await remove(p)
+  assert.deepEqual(removed, [[p.url, p.etag]])
+})
+
+test('one-sided additions fill missing data without overwriting the phone website', async () => {
+  const { cache, device, writer, writes, updates } = setup()
+  await device.add({ ...p, url: '', etag: '', company: '', websites: ['https://phone.example'] })
+  const review = new ContactReview(cache, user, book, device)
+  await review.preview([p], [item])
+  assert.deepEqual(review.additions(), [p.url])
+  const tags = new Map([[p.url, p.etag]])
+  assert.equal(await review.applyAddition(p.url, tags, writer), 'phone')
+  assert.equal(updates[0].company, p.company)
+  assert.deepEqual(updates[0].websites, ['https://phone.example'])
+  assert.deepEqual(writes, [])
+  assert.deepEqual(await review.preview([p], [item]), [])
+})
+
+test('paired contacts require a conflict choice before merging and cannot be deleted', async () => {
+  const { cache, device, writer, writes, updates } = setup()
+  await device.add({ ...p, url: '', etag: '', company: '手机公司', job: '' })
+  const review = new ContactReview(cache, user, book, device)
+  const [diff] = await review.preview([p], [item])
+  assert.deepEqual(review.additions(), [])
+  assert.equal(diff.canDelete, false)
+  assert.equal(diff.canMerge, true)
+  const tags = new Map([[p.url, p.etag]])
+  const merge = (choices) => review.applyOne(diff.id, 'merge', tags, writer, 'uuid', choices)
+  await assert.rejects(merge([]), /冲突字段/)
+  assert.equal(writes.length + updates.length, 0)
+  await merge(['company:phone'])
+  assert.equal(writes[0].company, '手机公司')
+  assert.equal(updates[0].job, p.job)
 })

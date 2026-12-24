@@ -1,0 +1,24 @@
+{
+  "color": [
+    {"name": "start_window_background", "value": "#101421"},
+    {"name": "surface", "value": "#1B2132"},
+    {"name": "review_background", "value": "#141A29"},
+    {"name": "divider", "value": "#353F56"},
+    {"name": "text_primary", "value": "#EFF2FF"},
+    {"name": "text_secondary", "value": "#B5C0D8"},
+    {"name": "accent", "value": "#A9BDFF"},
+    {"name": "accent_surface", "value": "#263459"},
+    {"name": "action", "value": "#5063CD"},
+    {"name": "on_action", "value": "#FFFFFF"},
+    {"name": "selected_field", "value": "#304273"},
+    {"name": "phone_text", "value": "#C1BBFF"},
+    {"name": "phone_surface", "value": "#302C50"},
+    {"name": "cloud_text", "value": "#83E2D3"},
+    {"name": "cloud_surface", "value": "#153936"},
+    {"name": "warning", "value": "#FFC484"},
+    {"name": "danger", "value": "#FFA9A3"},
+    {"name": "danger_surface", "value": "#49272E"},
+    {"name": "danger_action", "value": "#B33B3E"},
+    {"name": "success", "value": "#56D6A7"}
+  ]
+}

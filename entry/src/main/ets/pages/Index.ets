@@ -11,9 +11,6 @@ import { INTERVALS, DEFAULT_INTERVAL, schedule, refreshContacts, calendarTimeKey
 import { openContacts } from '../platform/Group'
 import { CONTACT_PROBE, CONTACT_SYNC } from '../platform/Mode'
 
-const ink = '#162342'
-const accent = '#4057D5'
-const muted = '#606D87'
 function intervalLabel(minutes: number): string {
   return minutes < 60 ? minutes + ' 分钟' : minutes / 60 + ' 小时'
 }
@@ -31,7 +28,6 @@ function syncTime(value: number): string {
 const intervalOptions: SelectOption[] = INTERVALS.map((minutes: number): SelectOption => {
   return { value: intervalLabel(minutes) }
 })
-const paper = '#F3F5FB'
 
 // Measure the content window in vp so split-screen and the outer display
 // can return to a compact layout without changing application state.
@@ -686,9 +682,9 @@ struct Index {
   reviewTab(kind: string) {
     Button() {
       Text(kind).fontSize(13).minFontSize(10).maxFontSize(13).maxLines(1)
-        .fontColor(this.reviewFilter === kind ? Color.White : ink)
+        .fontColor(this.reviewFilter === kind ? $r('app.color.on_action') : $r('app.color.text_primary'))
     }.enabled(!this.savingContact).height(34).padding(0).layoutWeight(kind === '仅 iCloud' ? 1.25 : 1)
-      .backgroundColor(this.reviewFilter === kind ? accent : Color.White)
+      .backgroundColor(this.reviewFilter === kind ? $r('app.color.action') : $r('app.color.surface'))
       .onClick(() => {
         this.reviewFilter = kind
         this.resetReviewFilter()
@@ -820,8 +816,8 @@ struct Index {
   @Builder
   heading(title: string, hint: string) {
     Column({space: 5}) {
-      Text(title).fontSize(20).fontWeight(FontWeight.Bold).fontColor(ink)
-      Text(hint).fontSize(13).fontColor(muted).lineHeight(20)
+      Text(title).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+      Text(hint).fontSize(13).fontColor($r('app.color.text_secondary')).lineHeight(20)
     }.alignItems(HorizontalAlign.Start).width('100%')
   }
 
@@ -830,61 +826,75 @@ struct Index {
     Column({ space: 15 }) {
       this.heading('连接 iCloud', '仅使用 Apple 账户的 App 专用密码。凭据保存在本机安全存储中。')
       TextInput({placeholder:'Apple 账户邮箱',text:this.user})
+        .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_secondary'))
+        .backgroundColor($r('app.color.start_window_background'))
         .enabled(!this.busy).type(InputType.Email).onChange((v:string) => { this.user = v })
       TextInput({placeholder:'xxxx-xxxx-xxxx-xxxx',text:this.password})
+        .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_secondary'))
+        .backgroundColor($r('app.color.start_window_background'))
         .enabled(!this.busy).type(InputType.Password).onChange((v:string) => { this.password = v })
       Row() {
-        Text('中国大陆 iCloud 通讯录').fontColor(ink).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.china}).enabled(!this.busy).selectedColor(accent)
+        Text('中国大陆 iCloud 通讯录').fontColor($r('app.color.text_primary')).layoutWeight(1)
+        Toggle({type:ToggleType.Switch,isOn:this.china}).enabled(!this.busy).selectedColor($r('app.color.action'))
           .onChange((v:boolean) => { this.china = v })
       }.width('100%')
-      Button('发现日历与通讯录').enabled(!this.busy && !this.savingContact).width('100%').backgroundColor(accent).height(48)
+      Button('发现日历与通讯录').enabled(!this.busy && !this.savingContact).width('100%')
+        .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action')).height(48)
         .onClick(() => {
           const login: Login = {user:this.user.trim(),password:this.password.trim(),china:this.china}
           this.task(async () => { await this.connect(login,true) })
         })
       Text('可在 account.apple.com 的「登录和安全」中生成 App 专用密码。')
-        .fontSize(13).fontColor(muted).lineHeight(20)
-    }.padding(20).backgroundColor(Color.White).borderRadius(22).width('100%')
+        .fontSize(13).fontColor($r('app.color.text_secondary')).lineHeight(20)
+    }.padding(20).backgroundColor($r('app.color.surface')).borderRadius(22).width('100%')
+  }
+
+  @Builder
+  calendarStatus(book: Book, result: CalendarResult) {
+    if (!result.local && !result.pending.length) {
+      if (this.switchingUrl === book.url) {
+        Text('先同步原日历，再从 iCloud 下载到独立本地日历。旧副本保留，切换后停止同步旧副本。')
+          .fontColor($r('app.color.text_secondary')).fontSize(13)
+        Row({space:8}) {
+          Button('确认切换').enabled(!this.busy && !this.savingContact)
+            .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action'))
+            .onClick(() => { this.task(async () => { await this.syncBook(book, true) }) })
+          Button('取消').enabled(!this.busy)
+            .backgroundColor($r('app.color.start_window_background')).fontColor($r('app.color.text_primary'))
+            .onClick(() => { this.switchingUrl = '' })
+        }
+      } else {
+        Button('切换到本地日历').enabled(!this.busy && !this.savingContact).fontSize(14)
+          .backgroundColor($r('app.color.start_window_background')).fontColor($r('app.color.accent'))
+          .onClick(() => { this.switchingUrl = book.url })
+      }
+    }
+    if (result.pending.length > 0) {
+      Text('系统中未找到以下日程。逐条确认后才会从 iCloud 删除。').fontColor($r('app.color.warning')).fontSize(14)
+      ForEach(result.pending, (link: Link) => {
+        this.pendingRow(book.url, link)
+      }, (link: Link) => link.url + link.etag)
+    }
   }
 
   @Builder
   calendarRow(book:Book) {
     Column({space:6}) {
       Row({space:8}) {
-        Rect().width(5).height(23).radius(2.5).fill(book.color || accent)
-        Text(book.title).fontColor(ink).fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Rect().width(5).height(23).radius(2.5).fill(book.color || $r('app.color.accent'))
+        Text(book.title).fontColor($r('app.color.text_primary')).fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
           .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
         if (book.readOnly) {
-          Text('只读').fontSize(13).fontColor(muted)
+          Text('只读').fontSize(13).fontColor($r('app.color.text_secondary'))
         }
         Toggle({ type: ToggleType.Switch, isOn: this.enabledUrls.includes(book.url) })
-          .selectedColor(accent).enabled(!this.savingContact && (!this.busy || this.calendarBusy || this.preparingContacts) &&
+          .selectedColor($r('app.color.action')).enabled(!this.savingContact && (!this.busy || this.calendarBusy || this.preparingContacts) &&
             (((this.online || this.calendarBusy) && !book.readOnly) || this.enabledUrls.includes(book.url)))
           .accessibilityText(book.title + '同步')
           .onChange((enabled: boolean) => { this.toggleBook(book, enabled) })
       }.width('100%').constraintSize({minHeight:44})
       ForEach(this.results.filter((r: CalendarResult) => r.url === book.url), (result: CalendarResult) => {
-        if (!result.local && !result.pending.length) {
-          if (this.switchingUrl === book.url) {
-            Text('先同步原日历，再从 iCloud 下载到独立本地日历。旧副本保留，切换后停止同步旧副本。')
-              .fontColor(muted).fontSize(13)
-            Row({space:8}) {
-              Button('确认切换').enabled(!this.busy && !this.savingContact).backgroundColor(accent)
-                .onClick(() => { this.task(async () => { await this.syncBook(book, true) }) })
-              Button('取消').enabled(!this.busy).backgroundColor(paper).fontColor(ink).onClick(() => { this.switchingUrl = '' })
-            }
-          } else {
-            Button('切换到本地日历').enabled(!this.busy && !this.savingContact).fontSize(14).backgroundColor(paper).fontColor(accent)
-              .onClick(() => { this.switchingUrl = book.url })
-          }
-        }
-        if (result.pending.length > 0) {
-          Text('系统中未找到以下日程。逐条确认后才会从 iCloud 删除。').fontColor('#994023').fontSize(14)
-          ForEach(result.pending, (link: Link) => {
-            this.pendingRow(book.url, link)
-          }, (link: Link) => link.url + link.etag)
-        }
+        this.calendarStatus(book, result)
       }, (r: CalendarResult) => JSON.stringify(r))
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -892,13 +902,18 @@ struct Index {
   @Builder
   pendingRow(bookUrl: string, link: Link) {
     Column({space:8}) {
-      Text((JSON.parse(link.base) as string[])[0]).fontColor(ink)
+      Text((JSON.parse(link.base) as string[])[0]).fontColor($r('app.color.text_primary'))
       if (this.deletion === link.url) {
-        Button('确认从 iCloud 删除').enabled(!this.busy && !this.savingContact).backgroundColor('#A33C35')
+        Button('确认从 iCloud 删除').enabled(!this.busy && !this.savingContact)
+          .backgroundColor($r('app.color.danger_action')).fontColor($r('app.color.on_action'))
           .onClick(() => { this.task(async () => { await this.deleteDay(bookUrl, link.url) }) })
-        Button('取消').enabled(!this.busy).onClick(() => { this.deletion = '' })
+        Button('取消').enabled(!this.busy)
+          .backgroundColor($r('app.color.start_window_background')).fontColor($r('app.color.text_primary'))
+          .onClick(() => { this.deletion = '' })
       } else {
-        Button('申请删除').enabled(!this.busy && !this.savingContact).backgroundColor('#FBEBE7').fontColor('#973422').onClick(() => { this.deletion = link.url })
+        Button('申请删除').enabled(!this.busy && !this.savingContact)
+          .backgroundColor($r('app.color.danger_surface')).fontColor($r('app.color.danger'))
+          .onClick(() => { this.deletion = link.url })
       }
     }
   }
@@ -907,10 +922,10 @@ struct Index {
   calendarRows() {
     if (!this.calendars.length) {
       Text(this.busy ? '正在获取 iCloud 日历…' : '暂时没有可显示的日历，请重新连接。')
-        .fontColor(muted).fontSize(14).width('100%').height(42)
+        .fontColor($r('app.color.text_secondary')).fontSize(14).width('100%').height(42)
     }
     ForEach(this.calendars, (book: Book, index: number) => {
-      if (index > 0) { Divider().color('#EDF0F7') }
+      if (index > 0) { Divider().color($r('app.color.divider')) }
       this.calendarRow(book)
     }, (book: Book) => JSON.stringify(book) + ':' + this.toggleRevision)
   }
@@ -920,12 +935,12 @@ struct Index {
     Button() {
       Row({space:8}) {
         if (this.calendarBusy || this.syncQueued) {
-          LoadingProgress().width(19).height(19).color(Color.White)
+          LoadingProgress().width(19).height(19).color($r('app.color.on_action'))
         }
         Text(this.syncQueued ? '已排队 · 稍后同步' : this.calendarBusy ? '同步中…' : '立即同步')
-          .fontColor(Color.White).fontSize(16).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.on_action')).fontSize(16).fontWeight(FontWeight.Medium)
       }.justifyContent(FlexAlign.Center)
-    }.width('100%').height(46).borderRadius(14).backgroundColor(accent)
+    }.width('100%').height(46).borderRadius(14).backgroundColor($r('app.color.action'))
       .enabled(this.enabledUrls.length > 0 && !this.savingContact)
       .accessibilityText(this.calendarBusy ? '正在同步，点击追加一次同步' : '立即同步')
       .onClick(() => { this.resumeSync() })
@@ -935,9 +950,9 @@ struct Index {
   calendarHeading() {
     Row({space:10}) {
       Image($r('app.media.calendar_mark')).width(32).height(32).accessibilityLevel('no')
-      Text('iCloud 日历').fontSize(19).fontWeight(FontWeight.Bold).fontColor(ink).layoutWeight(1)
-      Text('已启用 ' + this.enabledUrls.length + ' 本').fontColor(accent).fontSize(12)
-        .padding({left:10,right:10,top:5,bottom:5}).backgroundColor('#EBEFFF').borderRadius(14)
+      Text('iCloud 日历').fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
+      Text('已启用 ' + this.enabledUrls.length + ' 本').fontColor($r('app.color.accent')).fontSize(12)
+        .padding({left:10,right:10,top:5,bottom:5}).backgroundColor($r('app.color.accent_surface')).borderRadius(14)
     }.width('100%')
   }
 
@@ -945,22 +960,22 @@ struct Index {
   calendarPanel() {
     Column({space:14}) {
       this.calendarHeading()
-      Divider().color('#E8EBF4')
+      Divider().color($r('app.color.divider'))
       Scroll() {
         Column({space:4}) { this.calendarRows() }.width('100%')
       }.align(Alignment.Top).layoutWeight(1).width('100%').scrollBar(BarState.Auto)
-      Divider().color('#E8EBF4')
+      Divider().color($r('app.color.divider'))
       this.syncButton()
-    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor(Color.White).borderRadius(20)
+    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor($r('app.color.surface')).borderRadius(20)
       .width('100%').height('100%')
   }
 
   @Builder
-  contactSide(title: string, lines: string[], color: string, background: string) {
+  contactSide(title: string, lines: string[], color: ResourceColor, background: ResourceColor) {
     Column({space:4}) {
       Text(title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(color)
       ForEach(lines, (line: string) => {
-        Text(line).width('100%').fontColor(ink).fontSize(14).lineHeight(21)
+        Text(line).width('100%').fontColor($r('app.color.text_primary')).fontSize(14).lineHeight(21)
       }, (line: string, i: number) => String(i))
     }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(background).borderRadius(8)
   }
@@ -968,49 +983,54 @@ struct Index {
   @Builder
   fieldOption(key: string, side: string, title: string, value: string) {
     Row({space:8}) {
-      Text(title).fontColor(muted).fontSize(13).width(46)
-      Text(value).fontColor(ink).fontSize(14).layoutWeight(1)
-      Text(this.mergeChoices.includes(key + ':' + side) ? '✓' : '○').fontColor(accent)
+      Text(title).fontColor($r('app.color.text_secondary')).fontSize(13).width(46)
+      Text(value).fontColor($r('app.color.text_primary')).fontSize(14).layoutWeight(1)
+      Text(this.mergeChoices.includes(key + ':' + side) ? '✓' : '○').fontColor($r('app.color.accent'))
     }.width('100%').padding(10).borderRadius(10)
-      .backgroundColor(this.mergeChoices.includes(key + ':' + side) ? '#E1E8FF' : paper)
+      .backgroundColor(this.mergeChoices.includes(key + ':' + side) ? $r('app.color.selected_field') : $r('app.color.start_window_background'))
       .enabled(!this.savingContact)
       .onClick(() => { this.chooseField(key, side) })
+  }
+
+  @Builder
+  conflictField(field: ContactConflict) {
+    Column({space:5}) {
+      Text(field.label).fontSize(14).fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Medium)
+      this.fieldOption(field.key, 'phone', '手机', field.phone)
+      this.fieldOption(field.key, 'cloud', 'iCloud', field.cloud)
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   reviewCard(diff: ContactDiff) {
     Column({space:10}) {
       Row({space:6}) {
-        Text(diff.title).fontColor(ink).fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Text(diff.kind).fontSize(12).fontColor(muted)
+        Text(diff.title).fontColor($r('app.color.text_primary')).fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text(diff.kind).fontSize(12).fontColor($r('app.color.text_secondary'))
       }.width('100%')
-      Text(diff.status).fontSize(13).fontColor(muted)
-      if (diff.phone.length) { this.contactSide('手机', diff.phone, '#4D53C6', '#EFF1FF') }
-      if (diff.cloud.length) { this.contactSide('iCloud', diff.cloud, accent, '#E7F6F5') }
+      Text(diff.status).fontSize(13).fontColor($r('app.color.text_secondary'))
+      if (diff.phone.length) { this.contactSide('手机', diff.phone, $r('app.color.phone_text'), $r('app.color.phone_surface')) }
+      if (diff.cloud.length) { this.contactSide('iCloud', diff.cloud, $r('app.color.cloud_text'), $r('app.color.cloud_surface')) }
       if (this.pendingContact === diff.id) {
         if (diff.paired && diff.kind === '待核对') {
           Text('确认后将按同一人处理这两张名片。若不是同一人，请取消并跳过。')
-            .fontColor('#985622').fontSize(14)
+            .fontColor($r('app.color.warning')).fontSize(14)
         }
         if (diff.duplicateHint && this.contactDirection !== 'delete') {
           Text(diff.duplicateHint + '。确认后会新建独立名片，不会覆盖原联系人。')
-            .fontColor('#985622').fontSize(14)
+            .fontColor($r('app.color.warning')).fontSize(14)
         }
         if (this.contactDirection === 'delete') {
           Text(diff.kind === '仅手机' ? '确认从系统通讯录删除「' + diff.title + '」？手机账户可能会将删除同步到其他设备。' :
             '确认从 iCloud 删除「' + diff.title + '」？使用此 iCloud 账户的其他设备也会同步删除。')
-            .fontColor('#A33626').fontSize(14).lineHeight(21)
+            .fontColor($r('app.color.danger')).fontSize(14).lineHeight(21)
         } else if (this.contactDirection === 'merge') {
           Text('合并电话、邮箱、地址和备注，空字段由另一端补齐。两端头像各自保留。')
-            .fontColor(muted).fontSize(13).lineHeight(19)
+            .fontColor($r('app.color.text_secondary')).fontSize(13).lineHeight(19)
           if (diff.conflicts.length > 0) {
-            Text('选择要保留的值，两端将使用相同结果。').fontColor('#884720').fontSize(14)
+            Text('选择要保留的值，两端将使用相同结果。').fontColor($r('app.color.warning')).fontSize(14)
             ForEach(diff.conflicts, (field: ContactConflict) => {
-              Column({space:5}) {
-                Text(field.label).fontSize(14).fontColor(ink).fontWeight(FontWeight.Medium)
-                this.fieldOption(field.key, 'phone', '手机', field.phone)
-                this.fieldOption(field.key, 'cloud', 'iCloud', field.cloud)
-              }.width('100%').alignItems(HorizontalAlign.Start)
+              this.conflictField(field)
             }, (field: ContactConflict) => diff.id + ':' + field.key)
           }
         } else {
@@ -1018,14 +1038,15 @@ struct Index {
             '用手机内容覆盖 iCloud 对应字段，空值也会覆盖。') :
             (!diff.paired ? '将这位联系人添加到系统默认通讯录？' :
               '用 iCloud 内容覆盖手机对应字段，空值也会覆盖。'))
-            .fontColor('#884720').fontSize(14).lineHeight(21)
+            .fontColor($r('app.color.warning')).fontSize(14).lineHeight(21)
         }
         Row({space:8}) {
-          Button('取消').fontSize(14).fontColor(ink).backgroundColor(paper)
+          Button('取消').fontSize(14).fontColor($r('app.color.text_primary')).backgroundColor($r('app.color.start_window_background'))
             .enabled(!this.savingContact).onClick(() => { this.pendingContact = '' })
           Button(this.contactDirection === 'delete' ? (diff.kind === '仅手机' ? '确认从手机删除' : '确认从 iCloud 删除') :
             this.contactDirection === 'merge' ? '确认合并到两端' : this.contactDirection === 'upload' ? '确认写入 iCloud' : '确认写入手机')
-            .fontSize(14).layoutWeight(1).backgroundColor(this.contactDirection === 'delete' ? '#AB342F' : accent)
+            .fontSize(14).layoutWeight(1).fontColor($r('app.color.on_action'))
+            .backgroundColor(this.contactDirection === 'delete' ? $r('app.color.danger_action') : $r('app.color.action'))
             .enabled(!this.savingContact && !this.busy &&
               (this.contactDirection !== 'merge' || this.mergeChoices.length === diff.conflicts.length))
             .onClick(() => { this.confirmContact(diff) })
@@ -1033,43 +1054,55 @@ struct Index {
       } else {
         Row({space:8}) {
           if (diff.canUpload) {
-            Button(diff.duplicateHint ? '仍新增到 iCloud' : diff.paired ? '以手机为准' : '上传到 iCloud').fontSize(14).layoutWeight(1).backgroundColor('#4D53C6')
+            Button(diff.duplicateHint ? '仍新增到 iCloud' : diff.paired ? '以手机为准' : '上传到 iCloud').fontSize(14).layoutWeight(1)
+              .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action'))
               .enabled(!this.savingContact).onClick(() => { this.chooseContact(diff, 'upload') })
           }
           if (diff.canDownload) {
-            Button(diff.duplicateHint ? '仍新增到手机' : diff.paired ? '以 iCloud 为准' : '下载到手机').fontSize(14).layoutWeight(1).backgroundColor(accent)
+            Button(diff.duplicateHint ? '仍新增到手机' : diff.paired ? '以 iCloud 为准' : '下载到手机').fontSize(14).layoutWeight(1)
+              .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action'))
               .enabled(!this.savingContact).onClick(() => { this.chooseContact(diff, 'download') })
           }
         }.width('100%')
         Row({space:10}) {
           if (diff.canDelete) {
             Button(diff.kind === '仅手机' ? '从手机删除' : '从 iCloud 删除')
-              .fontColor('#A33626').fontSize(14).backgroundColor('#FDEBE9').layoutWeight(1)
+              .fontColor($r('app.color.danger')).fontSize(14).backgroundColor($r('app.color.danger_surface')).layoutWeight(1)
               .enabled(!this.savingContact).onClick(() => { this.chooseContact(diff, 'delete') })
           }
           if (diff.canMerge) {
-            Button('合并到两端').layoutWeight(1).fontSize(14).fontColor(accent).backgroundColor('#E7F6F5')
+            Button('合并到两端').layoutWeight(1).fontSize(14).fontColor($r('app.color.cloud_text'))
+              .backgroundColor($r('app.color.cloud_surface'))
               .enabled(!this.savingContact).onClick(() => { this.chooseContact(diff, 'merge') })
           }
-          Button('本次跳过').fontSize(14).fontColor(muted).backgroundColor(paper)
+          Button('本次跳过').fontSize(14).fontColor($r('app.color.text_secondary'))
+            .backgroundColor($r('app.color.start_window_background'))
             .enabled(!this.savingContact).onClick(() => { this.finishContact(diff, '本次已跳过，未修改联系人') })
         }.width('100%').justifyContent(FlexAlign.End)
       }
-    }.width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)
+    }.width('100%').padding(14).backgroundColor($r('app.color.surface')).borderRadius(14)
       .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  reviewItem(diff: ContactDiff) {
+    ListItem() { this.reviewCard(diff) }
   }
 
   @Builder
   reviewList() {
     Column({space:9}) {
       Row({space:8}) {
-        Button('‹ 返回').height(34).fontSize(14).backgroundColor(Color.Transparent).fontColor(accent)
+        Button('‹ 返回').height(34).fontSize(14).backgroundColor(Color.Transparent).fontColor($r('app.color.accent'))
           .enabled(!this.savingContact).padding({left:0,right:6}).onClick(() => { this.closeReview() })
-        Text('核对联系人 · ' + this.visibleCount).fontSize(17).maxLines(1).minFontSize(13).maxFontSize(17).fontWeight(FontWeight.Bold).fontColor(ink).layoutWeight(1)
-        Text(this.contactsTitle).fontSize(13).fontColor(muted).constraintSize({maxWidth:'45%'})
+        Text('核对联系人 · ' + this.visibleCount).fontSize(17).maxLines(1).minFontSize(13).maxFontSize(17)
+          .fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
+        Text(this.contactsTitle).fontSize(13).fontColor($r('app.color.text_secondary')).constraintSize({maxWidth:'45%'})
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
       }.width('100%')
       TextInput({placeholder:'搜索姓名或差异内容', text:this.reviewQuery}).height(38).enabled(!this.savingContact)
+        .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_secondary'))
+        .backgroundColor($r('app.color.surface'))
         .onChange((v: string) => { this.reviewQuery = v; this.resetReviewFilter() })
       Row({space:4}) {
         this.reviewTab('全部')
@@ -1079,22 +1112,34 @@ struct Index {
         this.reviewTab('待核对')
       }.width('100%')
       if (this.skippedCards > 0) {
-        Text('已跳过 ' + this.skippedCards + ' 张无法解析的名片').fontColor(muted).fontSize(13)
+        Text('已跳过 ' + this.skippedCards + ' 张无法解析的名片').fontColor($r('app.color.text_secondary')).fontSize(13)
       }
       if (this.reviewMessage) {
-        Text(this.reviewMessage).fontColor(ink).fontSize(14).width('100%')
+        Text(this.reviewMessage).fontColor($r('app.color.text_primary')).fontSize(14).width('100%')
       }
       List({ space: 10, scroller: this.diffScroller }) {
         if (this.visibleCount === 0) {
           ListItem() {
-            Text(this.reviewFilter + ' · 没有符合条件的联系人').fontColor(muted).width('100%').textAlign(TextAlign.Center).padding(18)
+            Text(this.reviewFilter + ' · 没有符合条件的联系人')
+              .fontColor($r('app.color.text_secondary')).width('100%').textAlign(TextAlign.Center).padding(18)
           }
         }
         LazyForEach(this.reviewRows, (diff: ContactDiff) => {
-          ListItem() { this.reviewCard(diff) }
+          this.reviewItem(diff)
         }, (diff: ContactDiff) => diff.kind + ':' + diff.id)
       }.layoutWeight(1).width('100%').cachedCount(3).scrollBar(BarState.Auto)
     }.width('100%').height('100%')
+  }
+
+  @Builder
+  addressOption(book: Book) {
+    Row({space:10}) {
+      Text(book.title).fontColor($r('app.color.text_primary')).layoutWeight(1)
+      Radio({value: book.url, group: 'addressBooks'}).checked(this.addressUrl === book.url)
+        .onChange((checked: boolean) => {
+          if (checked) { this.addressUrl = book.url; this.addressHint = '' }
+        })
+    }.width('100%').enabled(!this.busy && !this.savingContact).onClick(() => { this.addressUrl = book.url; this.addressHint = '' })
   }
 
   @Builder
@@ -1102,29 +1147,24 @@ struct Index {
     Column({space:14}) {
       Row({space:10}) {
         Image($r('app.media.contacts_mark')).width(32).height(32).accessibilityLevel('no')
-        Text('iCloud 通讯录').fontColor(ink).fontWeight(FontWeight.Bold).fontSize(19).layoutWeight(1)
+        Text('iCloud 通讯录').fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Bold).fontSize(19).layoutWeight(1)
       }.width('100%')
       if (!this.hasReview && this.addresses.length > 1) {
         ForEach(this.addresses, (book: Book) => {
-          Row({space:10}) {
-            Text(book.title).fontColor(ink).layoutWeight(1)
-            Radio({value: book.url, group: 'addressBooks'}).checked(this.addressUrl === book.url)
-              .onChange((checked: boolean) => {
-                if (checked) { this.addressUrl = book.url; this.addressHint = '' }
-              })
-          }.width('100%').enabled(!this.busy && !this.savingContact).onClick(() => { this.addressUrl = book.url; this.addressHint = '' })
+          this.addressOption(book)
         }, (book: Book) => book.url)
       }
       if (this.hasReview && !this.reviewing) {
-        Text('待核对 · ' + this.contactsTitle).fontSize(14).fontColor(accent)
+        Text('待核对 · ' + this.contactsTitle).fontSize(14).fontColor($r('app.color.accent'))
       }
       if (this.addressHint) {
-        Text(this.addressHint).width('100%').fontSize(14).fontColor('#985622')
+        Text(this.addressHint).width('100%').fontSize(14).fontColor($r('app.color.warning'))
       }
       Button(this.hasReview ? '继续核对' : '同步').width('100%').height(46)
-        .fontSize(16).fontWeight(FontWeight.Medium).borderRadius(14).backgroundColor('#EBEFFF').fontColor(accent)
+        .fontSize(16).fontWeight(FontWeight.Medium).borderRadius(14)
+        .backgroundColor($r('app.color.accent_surface')).fontColor($r('app.color.accent'))
         .enabled((!this.busy || this.calendarBusy) && !this.savingContact).onClick(() => { this.startContactReview() })
-    }.padding(18).backgroundColor(Color.White).borderRadius(20).width('100%')
+    }.padding(18).backgroundColor($r('app.color.surface')).borderRadius(20).width('100%')
   }
 
   private showNotice(): void {
@@ -1138,87 +1178,94 @@ struct Index {
   @Builder
   headerPanel() {
     Column({space:6}) {
-      Text('HarborDAV').fontSize(26).fontColor(ink).fontWeight(FontWeight.Bold)
-      Text(this.connected ? this.user : '日历与联系人  /  iCloud').fontSize(14).fontColor(muted)
+      Text($r('app.string.home_title')).fontSize(26).fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Bold)
+      Text(this.connected ? this.user : $r('app.string.home_subtitle')).fontSize(14).fontColor($r('app.color.text_secondary'))
         .maxLines(1).textOverflow({overflow: TextOverflow.Ellipsis})
-      Divider().color('#E8EBF4').margin({top:6})
+      Divider().color($r('app.color.divider')).margin({top:6})
       Row({space:8}) {
         if (this.busy || this.restoring) {
-          LoadingProgress().width(17).height(17).color(accent)
-          Text('正在处理，请保持应用打开').fontColor(ink).fontSize(14)
+          LoadingProgress().width(17).height(17).color($r('app.color.accent'))
+          Text('正在处理，请保持应用打开').fontColor($r('app.color.text_primary')).fontSize(14)
             .maxLines(1).minFontSize(11).maxFontSize(14).layoutWeight(1)
         } else if (this.notice) {
-          Circle().width(7).height(7).fill(this.error ? '#C34A32' : '#22A076')
-          Text(this.notice.replace(/\n/g, ' · ')).fontColor(this.error ? '#A33626' : muted)
+          Circle().width(7).height(7).fill(this.error ? $r('app.color.danger') : $r('app.color.success'))
+          Text(this.notice.replace(/\n/g, ' · ')).fontColor(this.error ? $r('app.color.danger') : $r('app.color.text_secondary'))
             .fontSize(14).maxLines(1).textOverflow({overflow: TextOverflow.Ellipsis}).layoutWeight(1)
-          Text('详情 ›').fontColor(accent).fontSize(13)
+          Text('详情 ›').fontColor($r('app.color.accent')).fontSize(13)
         } else if (this.connected) {
-          Circle().width(7).height(7).fill('#22A076')
-          Text('上次日历同步').fontSize(14).fontColor(muted).layoutWeight(1)
-          Text(syncTime(this.lastSync)).fontSize(14).fontColor(ink)
+          Circle().width(7).height(7).fill($r('app.color.success'))
+          Text('上次日历同步').fontSize(14).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+          Text(syncTime(this.lastSync)).fontSize(14).fontColor($r('app.color.text_primary'))
         } else {
-          Text('等待连接 iCloud').fontSize(14).fontColor(muted)
+          Text('等待连接 iCloud').fontSize(14).fontColor($r('app.color.text_secondary'))
         }
       }.height(32).width('100%').onClick(() => {
         this.showNotice()
       })
     }.alignItems(HorizontalAlign.Start).width('100%')
       .padding({left:19, right:19, top:18, bottom:10})
-      .backgroundColor(Color.White).borderRadius(20)
+      .backgroundColor($r('app.color.surface')).borderRadius(20)
   }
 
   @Builder
   settingsPanel() {
     Column({space:8}) {
       Row({space:8}) {
-        Text('后台自动同步').fontSize(16).fontWeight(FontWeight.Medium).fontColor(ink).layoutWeight(1)
+        Text('后台自动同步').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
           .minFontSize(13).maxFontSize(17).maxLines(1)
         ForEach([this.toggleRevision], (revision: number) => {
           if (this.autoSync) {
             Select(intervalOptions).enabled(!this.schedulePending && (!this.busy || this.calendarBusy) && !this.savingContact)
-              .backgroundColor('#EFF2FF').selected(INTERVALS.indexOf(this.intervalMinutes))
-              .value(intervalLabel(this.intervalMinutes)).fontColor(accent).selectedOptionFontColor(accent)
+              .backgroundColor($r('app.color.accent_surface')).selected(INTERVALS.indexOf(this.intervalMinutes))
+              .value(intervalLabel(this.intervalMinutes))
+              .fontColor($r('app.color.accent')).selectedOptionFontColor($r('app.color.accent'))
               .accessibilityText('日历同步间隔')
               .onSelect((index: number) => { this.updateSchedule(true, INTERVALS[index]) })
           }
-          Toggle({ type: ToggleType.Switch, isOn: this.autoSync }).selectedColor(accent)
+          Toggle({ type: ToggleType.Switch, isOn: this.autoSync }).selectedColor($r('app.color.action'))
             .enabled(!this.schedulePending && (!this.busy || this.calendarBusy) && !this.savingContact)
             .accessibilityText('后台自动同步')
             .onChange((enabled: boolean) => { this.updateSchedule(enabled, this.intervalMinutes) })
         }, (revision: number) => String(revision))
       }.width('100%').height(40)
       if (this.schedulePending) {
-        Text('正在等待保存设置…').fontSize(13).fontColor(muted).width('100%')
+        Text('正在等待保存设置…').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
       } else if (this.autoSync && (this.systemMinutes > 0 || !this.busy) && this.systemMinutes !== this.intervalMinutes) {
         Text(this.systemMinutes > 0 ? '系统挂起时约每 ' + intervalLabel(this.systemMinutes) + ' 同步' :
-          '后台任务未注册，请重新开启').fontSize(13).fontColor(this.systemMinutes > 0 ? muted : '#985622').width('100%')
+          '后台任务未注册，请重新开启').fontSize(13)
+            .fontColor(this.systemMinutes > 0 ? $r('app.color.text_secondary') : $r('app.color.warning')).width('100%')
       }
       if (!this.online && !this.busy) {
-        Button('重新连接 iCloud').enabled(!this.busy && !this.savingContact).backgroundColor(accent).onClick(() => {
-          this.task(async () => { if (this.account) await this.connect(this.account, false) })
-        })
+        Button('重新连接 iCloud').enabled(!this.busy && !this.savingContact)
+          .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action'))
+          .onClick(() => {
+            this.task(async () => { if (this.account) await this.connect(this.account, false) })
+          })
       }
-    }.padding({left:16,right:16,top:12,bottom:12}).width('100%').backgroundColor(Color.White).borderRadius(18)
+    }.padding({left:16,right:16,top:12,bottom:12}).width('100%').backgroundColor($r('app.color.surface')).borderRadius(18)
   }
 
   @Builder
   accountPane() {
     this.headerPanel()
     if (CONTACT_PROBE) {
-      Button('只读检测系统联系人来源').enabled(!this.busy && !this.savingContact).backgroundColor(ink).onClick(() => {
-        this.task(async () => {
-          this.sources = ''
-          this.sources = await inspectSources(this.getUIContext().getHostContext() as common.UIAbilityContext)
+      Button('只读检测系统联系人来源').enabled(!this.busy && !this.savingContact)
+        .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action'))
+        .onClick(() => {
+          this.task(async () => {
+            this.sources = ''
+            this.sources = await inspectSources(this.getUIContext().getHostContext() as common.UIAbilityContext)
+          })
         })
-      })
-      if (this.sources) { Text(this.sources).fontColor(muted).fontSize(14).width('100%') }
+      if (this.sources) { Text(this.sources).fontColor($r('app.color.text_secondary')).fontSize(14).width('100%') }
     }
     if (this.connected) { this.settingsPanel() }
   }
 
   @Builder
   accountFooter() {
-    Button('退出并移除凭据').enabled(!this.busy && !this.savingContact).fontSize(14).fontColor('#A43F44').backgroundColor(Color.Transparent)
+    Button('退出并移除凭据').enabled(!this.busy && !this.savingContact).fontSize(14).fontColor($r('app.color.danger'))
+      .backgroundColor(Color.Transparent)
       .onClick(() => { this.task(async () => { await this.disconnect() }) })
   }
 
@@ -1233,20 +1280,20 @@ struct Index {
     Column({space:10}) {
       Row({space:8}) {
         Image($r('app.media.calendar_mark')).width(30).height(30).accessibilityLevel('no')
-        Text('iCloud 日历').fontColor(ink).fontWeight(FontWeight.Bold).fontSize(18).layoutWeight(1)
-        Text('已启用 ' + this.enabledUrls.length + ' 本').fontColor(accent).fontSize(13)
-        Text('›').fontColor(accent).fontSize(23)
+        Text('iCloud 日历').fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Bold).fontSize(18).layoutWeight(1)
+        Text('已启用 ' + this.enabledUrls.length + ' 本').fontColor($r('app.color.accent')).fontSize(13)
+        Text('›').fontColor($r('app.color.accent')).fontSize(23)
       }.width('100%')
       Row({space:6}) {
         ForEach(this.calendars.filter((b: Book) => this.enabledUrls.includes(b.url)).slice(0, 3), (book: Book) => {
-          Circle().width(9).height(9).fill(book.color || accent)
+          Circle().width(9).height(9).fill(book.color || $r('app.color.accent'))
         }, (book: Book) => book.url + book.color)
-        Text(this.calendarSummary()).fontColor(muted).fontSize(14).layoutWeight(1)
+        Text(this.calendarSummary()).fontColor($r('app.color.text_secondary')).fontSize(14).layoutWeight(1)
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
       }.width('100%')
     }.width('100%').padding(16).borderRadius(18)
-      .backgroundColor(this.wide && !this.contactsDetail ? '#EBEFFF' : Color.White)
-      .border({width:1.5, color:this.wide && !this.contactsDetail ? accent : Color.Transparent})
+      .backgroundColor(this.wide && !this.contactsDetail ? $r('app.color.accent_surface') : $r('app.color.surface'))
+      .border({width:1.5, color:this.wide && !this.contactsDetail ? $r('app.color.accent') : Color.Transparent})
       .enabled(!this.savingContact && !this.preparingContacts).onClick(() => { this.selectPane(false) })
   }
 
@@ -1255,16 +1302,29 @@ struct Index {
     Row({space:8}) {
       Image($r('app.media.contacts_mark')).width(30).height(30).accessibilityLevel('no')
       Column({space:6}) {
-        Text('iCloud 通讯录').fontColor(ink).fontWeight(FontWeight.Bold).fontSize(18).maxLines(1).minFontSize(13).maxFontSize(18)
+        Text('iCloud 通讯录').fontColor($r('app.color.text_primary'))
+          .fontWeight(FontWeight.Bold).fontSize(18).maxLines(1).minFontSize(13).maxFontSize(18)
         Text(this.hasReview ? '待处理 ' + this.differences.length + ' 位' :
           '同步并核对联系人')
-          .fontColor(muted).fontSize(13).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+          .fontColor($r('app.color.text_secondary')).fontSize(13).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Text('›').fontColor(accent).fontSize(23)
+      Text('›').fontColor($r('app.color.accent')).fontSize(23)
     }.width('100%').padding(16).borderRadius(18)
-      .backgroundColor(this.wide && this.contactsDetail ? '#EBEFFF' : Color.White)
-      .border({width:1.5, color:this.wide && this.contactsDetail ? accent : Color.Transparent})
+      .backgroundColor(this.wide && this.contactsDetail ? $r('app.color.accent_surface') : $r('app.color.surface'))
+      .border({width:1.5, color:this.wide && this.contactsDetail ? $r('app.color.accent') : Color.Transparent})
       .enabled((!this.busy || this.calendarBusy) && !this.savingContact).onClick(() => { this.startContactReview() })
+  }
+
+  @Builder
+  addressRow(book: Book) {
+    Row({space:10}) {
+      Text(book.title).fontColor($r('app.color.text_primary')).fontSize(16).layoutWeight(1)
+      Text('›').fontColor($r('app.color.accent')).fontSize(22)
+    }.width('100%').padding(14).backgroundColor($r('app.color.surface')).borderRadius(14)
+      .onClick(() => {
+        this.addressUrl = book.url
+        this.startContactReview()
+      })
   }
 
   @Builder
@@ -1274,32 +1334,26 @@ struct Index {
     } else {
       Column({space:12}) {
         Row({space:10}) {
-          Button('‹ 返回').height(36).fontSize(14).backgroundColor(Color.Transparent).fontColor(accent)
+          Button('‹ 返回').height(36).fontSize(14).backgroundColor(Color.Transparent).fontColor($r('app.color.accent'))
             .padding({left:0,right:6}).onClick(() => { this.closeReview() })
-          Text('核对联系人').fontSize(18).fontWeight(FontWeight.Bold).fontColor(ink).layoutWeight(1)
+          Text('核对联系人').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
         }.width('100%')
         if (this.preparingContacts) {
           Column({space:16}) {
-            LoadingProgress().width(36).height(36).color(accent)
-            Text(this.reviewStage).fontSize(16).fontColor(ink).textAlign(TextAlign.Center)
+            LoadingProgress().width(36).height(36).color($r('app.color.accent'))
+            Text(this.reviewStage).fontSize(16).fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
           }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
         } else {
           Scroll() {
             Column({space:12}) {
-              Text(this.reviewError || this.addressHint).fontSize(15).fontColor(muted).width('100%')
+              Text(this.reviewError || this.addressHint).fontSize(15).fontColor($r('app.color.text_secondary')).width('100%')
               if (!this.reviewError && this.addresses.length > 1) {
                 ForEach(this.addresses, (book: Book) => {
-                  Row({space:10}) {
-                    Text(book.title).fontColor(ink).fontSize(16).layoutWeight(1)
-                    Text('›').fontColor(accent).fontSize(22)
-                  }.width('100%').padding(14).backgroundColor(Color.White).borderRadius(14)
-                    .onClick(() => {
-                      this.addressUrl = book.url
-                      this.startContactReview()
-                    })
+                  this.addressRow(book)
                 }, (book: Book) => book.url)
               } else {
-                Button('重试').backgroundColor(accent).onClick(() => { this.startContactReview() })
+                Button('重试').backgroundColor($r('app.color.action'))
+                  .fontColor($r('app.color.on_action')).onClick(() => { this.startContactReview() })
               }
             }.width('100%')
           }.align(Alignment.Top).width('100%').layoutWeight(1)
@@ -1311,7 +1365,7 @@ struct Index {
   @Builder
   contactsWorkspace() {
     Column() { this.reviewContent() }
-      .width('100%').height('100%').padding(12).backgroundColor('#E8ECF7').borderRadius(20)
+      .width('100%').height('100%').padding(12).backgroundColor($r('app.color.review_background')).borderRadius(20)
   }
 
   @Builder
@@ -1342,13 +1396,13 @@ struct Index {
       this.calendarHeading()
       Column({space:4}) { this.calendarRows() }.width('100%')
       this.syncButton()
-    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor(Color.White).borderRadius(20).width('100%')
+    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor($r('app.color.surface')).borderRadius(20).width('100%')
   }
 
   @Builder
   reviewSheet() {
     Column() { this.reviewContent() }
-      .width('100%').height('100%').padding(16).backgroundColor(paper)
+      .width('100%').height('100%').padding(16).backgroundColor($r('app.color.start_window_background'))
   }
 
   @Builder
@@ -1373,7 +1427,7 @@ struct Index {
   build() {
     Stack() {
       // Extend only the backdrop. Keep scroll areas and actions inside the safe area.
-      Stack() {}.width('100%').height('100%').backgroundColor(paper)
+      Stack() {}.width('100%').height('100%').backgroundColor($r('app.color.start_window_background'))
         .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM,
           SafeAreaEdge.START, SafeAreaEdge.END]).hitTestBehavior(HitTestMode.None)
       Row({space:this.wide ? this.paneGap : 0}) {
@@ -1381,12 +1435,12 @@ struct Index {
         if (this.wide) { this.detailPane() }
       }.width('100%').height('100%').alignItems(VerticalAlign.Top)
         .padding({left:16, right:16, top:8, bottom:8})
-    }.width('100%').height('100%').backgroundColor(paper)
+    }.width('100%').height('100%').backgroundColor($r('app.color.start_window_background'))
       .onAreaChange((oldArea: Area, area: Area) => {
         this.arrange(Number(area.width), Number(area.height))
       })
       .bindSheet(this.reviewing && !this.wide, this.reviewSheet(), {
-        preferType: SheetType.BOTTOM, width: '100%', height: '90%', showClose: false,
+        preferType: SheetType.BOTTOM, width: '100%', height: '90%', showClose: false, backgroundColor: $r('app.color.start_window_background'),
         onDisappear: () => { if (!this.wide && this.reviewing) this.closeReview() }
       })
   }

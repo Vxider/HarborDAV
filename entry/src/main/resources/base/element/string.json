@@ -1,6 +1,14 @@
 {
   "string": [
     {
+      "name": "home_title",
+      "value": "云渡同步"
+    },
+    {
+      "name": "home_subtitle",
+      "value": "iCloud 日历与通讯录"
+    },
+    {
       "name": "calendar_permission",
       "value": "仅同步你所选的独立 iCloud 日历，包括在系统日历中进行的更改。"
     },
