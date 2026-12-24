@@ -4,7 +4,7 @@
     "vendor": "vxider",
     "versionCode": 10002,
     "versionName": "0.2.0",
-    "icon": "$media:harbor",
+    "icon": "$media:harbor_calendar",
     "label": "$string:app_name"
   }
 }
