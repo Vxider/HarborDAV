@@ -8,7 +8,7 @@ import { openVault } from './Vault'
 import { openCalendar } from './Calendar'
 
 export const JOB: number = 39107
-export const INTERVALS: number[] = [15, 30, 60, 120, 240, 360, 720]
+export const INTERVALS: number[] = [30, 60, 120, 240, 360, 720]
 export const DEFAULT_INTERVAL: number = 120
 
 export function isCalendarJob(id: number): boolean {
