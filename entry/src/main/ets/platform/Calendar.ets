@@ -148,6 +148,54 @@ export interface Session {
   state: Snapshot
 }
 
+// Find only calendars that already have a verifiable binding to this iCloud
+// collection. Never infer ownership from a display title alone.
+export async function matchingExistingCalendars(ctx: common.Context, user: string, books: Book[],
+  cache: Cache): Promise<string[]> {
+  if (!books.length) return []
+  const required: Permissions[] = FULL_CALENDAR ?
+    ['ohos.permission.READ_WHOLE_CALENDAR', 'ohos.permission.WRITE_WHOLE_CALENDAR'] :
+    ['ohos.permission.READ_CALENDAR', 'ohos.permission.WRITE_CALENDAR']
+  const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(
+    ctx as common.UIAbilityContext, required)
+  if (result.authResults.length !== required.length || result.authResults.some((n: number) => n !== 0)) {
+    throw new Error('缺少日历读写授权，无法检查已有系统日历')
+  }
+  const manager = calendarManager.getCalendarManager(ctx)
+  let calendars: calendarManager.Calendar[]
+  try { calendars = await manager.getAllCalendars() }
+  catch (e) { throw calendarError('查询系统日历账户', e as BusinessError) }
+
+  const matches: string[] = []
+  for (const book of books) {
+    if (book.contacts || book.readOnly) continue
+    const key = accountKey(user, book)
+    const savedId = cache.get('grouped-calendar:' + key)
+    const useLocal = cache.get('use-local:' + key) === '1'
+    const pin = cache.get('local-calendar:' + key)
+    const accountMatches = calendars.filter((c: calendarManager.Calendar) => {
+      const account = c.getAccount()
+      return account.type === calendarManager.CalendarType.CALDAV && account.name === key
+    })
+    if (useLocal || (savedId === undefined && accountMatches.length === 0 && pin !== undefined)) {
+      const parts = pin?.match(/^(single|group):(\d+)$/)
+      if (!parts) continue
+      const target = calendars.find((c: calendarManager.Calendar) => c.id === Number(parts[2]))
+      if (!target) continue
+      const account = target.getAccount()
+      const grouped = parts[1] === 'group'
+      const expectedName = grouped ? 'iCloud · ' + user.trim().toLowerCase() : 'Local/' + key
+      const expectedDisplay = book.title.trim().slice(0, 64)
+      if (account.type === calendarManager.CalendarType.LOCAL && account.name === expectedName &&
+        (!grouped || account.displayName === expectedDisplay)) matches.push(book.url)
+      continue
+    }
+    if (savedId !== undefined) continue
+    if (accountMatches.length === 1) matches.push(book.url)
+  }
+  return matches
+}
+
 export async function openCalendar(ctx: common.Context, user: string, book: Book, background: boolean = false,
   switchToLocal: boolean = false): Promise<Session> {
   if (book.contacts || book.readOnly) throw new Error('仅能绑定可写的日历')

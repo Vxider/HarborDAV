@@ -4,7 +4,7 @@ import { common } from '@kit.AbilityKit'
 import { display } from '@kit.ArkUI'
 import { Book, Cache, CalendarSync, Contacts, ContactDiff, ContactConflict, ContactReview, Dav, Link, compactPhone } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
-import { openCalendar, Session } from '../platform/Calendar'
+import { matchingExistingCalendars, openCalendar, Session } from '../platform/Calendar'
 import { exclusive, openVault } from '../platform/Vault'
 import { INTERVALS, DEFAULT_INTERVAL, schedule, refreshContacts, calendarTimeKey, calendarSelectionKey,
   selectedCalendars, cachedBooks, saveBooks, clearCatalogs, addressChoiceKey } from '../platform/Refresh'
@@ -342,6 +342,7 @@ struct Index {
     let books: Book[] = []
     let calendarError = ''
     let addressError = ''
+    let selectionNotice = ''
     try { books = await dav.discover(false, login.china) }
     catch (e) { calendarError = '日历 · ' + (e as Error).message }
     if (save) {
@@ -351,8 +352,14 @@ struct Index {
         catch (e) { addressError = '通讯录 · ' + (e as Error).message }
       }
       if (!books.length && !addresses.length) throw new Error(calendarError + '\n' + addressError)
+      let existingCalendars: string[] = []
+      try { existingCalendars = await matchingExistingCalendars(this.ctx(), login.user, books, vault) }
+      catch (e) { selectionNotice = '无法检查已有系统日历，登录后可手动开启同步。' }
       await remember(login)
       vault.drop(calendarSelectionKey(login))
+      if (existingCalendars.length) {
+        vault.set(calendarSelectionKey(login), JSON.stringify(existingCalendars))
+      }
       this.addresses = addresses
       this.addressUrl = ''
       this.addressHint = addressError ? '暂时无法连接通讯录，点「同步」重试。' : ''
@@ -374,8 +381,8 @@ struct Index {
     if (JSON.stringify(this.calendars) !== JSON.stringify(books)) this.calendars = books
     this.contexts.clear()
     this.results = []
-    this.notice = addressError
-    this.error = !!addressError
+    this.notice = [addressError, selectionNotice].filter((message: string) => message.length > 0).join('\n')
+    this.error = !!addressError || !!selectionNotice
     await this.refreshSelected()
   }
 
@@ -838,7 +845,7 @@ struct Index {
         Toggle({type:ToggleType.Switch,isOn:this.china}).enabled(!this.busy).selectedColor($r('app.color.action'))
           .onChange((v:boolean) => { this.china = v })
       }.width('100%')
-      Button('发现日历与通讯录').enabled(!this.busy && !this.savingContact).width('100%')
+      Button('登录').enabled(!this.busy && !this.savingContact).width('100%')
         .backgroundColor($r('app.color.action')).fontColor($r('app.color.on_action')).height(48)
         .onClick(() => {
           const login: Login = {user:this.user.trim(),password:this.password.trim(),china:this.china}
