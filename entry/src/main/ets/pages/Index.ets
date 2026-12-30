@@ -1210,55 +1210,53 @@ struct Index {
       Text(this.connected ? this.user : $r('app.string.home_subtitle')).fontSize(14).fontColor($r('app.color.text_secondary'))
         .maxLines(1).textOverflow({overflow: TextOverflow.Ellipsis})
       Divider().color($r('app.color.divider')).margin({top:6})
-      Row({space:8}) {
-        if (this.busy || this.restoring) {
-          LoadingProgress().width(17).height(17).color($r('app.color.accent'))
-          Text('正在处理，请保持应用打开').fontColor($r('app.color.text_primary')).fontSize(14)
-            .maxLines(1).minFontSize(11).maxFontSize(14).layoutWeight(1)
-        } else if (this.notice) {
+      if (this.connected) { this.syncSettings() }
+      if (!this.connected && (this.busy || this.restoring)) {
+        LoadingProgress().width(17).height(17).color($r('app.color.accent'))
+      } else if (!this.busy && !this.restoring && this.notice) {
+        Row({space:8}) {
           Circle().width(7).height(7).fill(this.error ? $r('app.color.danger') : $r('app.color.success'))
           Text(this.notice.replace(/\n/g, ' · ')).fontColor(this.error ? $r('app.color.danger') : $r('app.color.text_secondary'))
             .fontSize(14).maxLines(1).textOverflow({overflow: TextOverflow.Ellipsis}).layoutWeight(1)
           Text('详情 ›').fontColor($r('app.color.accent')).fontSize(13)
-        } else if (this.connected) {
-          Circle().width(7).height(7).fill($r('app.color.success'))
-          Text('上次日历同步').fontSize(14).fontColor($r('app.color.text_secondary')).layoutWeight(1)
-          Text(syncTime(this.lastSync)).fontSize(14).fontColor($r('app.color.text_primary'))
-        } else {
-          Text('等待连接 iCloud').fontSize(14).fontColor($r('app.color.text_secondary'))
-        }
-      }.height(32).width('100%').onClick(() => {
-        this.showNotice()
-      })
+        }.width('100%').height(32).onClick(() => { this.showNotice() })
+      } else if (!this.connected) {
+        Text('等待连接 iCloud').fontSize(14).fontColor($r('app.color.text_secondary')).height(32)
+      }
     }.alignItems(HorizontalAlign.Start).width('100%')
-      .padding({left:19, right:19, top:18, bottom:10})
+      .padding({left:16, right:16, top:18, bottom:10})
       .backgroundColor($r('app.color.surface')).borderRadius(20)
   }
 
   @Builder
-  settingsPanel() {
-    Column({space:8}) {
-      Row({space:8}) {
-        Text('后台自动同步').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          .minFontSize(13).maxFontSize(17).maxLines(1)
+  syncSettings() {
+    Column({space:6}) {
+      Row({space:6}) {
+        if (this.calendarBusy || this.schedulePending) {
+          LoadingProgress().width(17).height(17).color($r('app.color.accent'))
+        }
+        Text(this.calendarBusy ? '正在同步' : this.schedulePending ? '正在保存' :
+          this.autoSync ? '自动同步已启用' : '自动同步已禁用')
+          .fontSize(14).maxLines(1).fontColor($r('app.color.text_primary'))
+        Text(syncTime(this.lastSync)).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+          .minFontSize(10).maxFontSize(13).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+          .accessibilityText('上次同步时间 ' + syncTime(this.lastSync))
         ForEach([this.toggleRevision], (revision: number) => {
           if (this.autoSync) {
             Select(intervalOptions).enabled(!this.schedulePending && (!this.busy || this.calendarBusy) && !this.savingContact)
               .backgroundColor($r('app.color.accent_surface')).selected(INTERVALS.indexOf(this.intervalMinutes))
-              .value(intervalLabel(this.intervalMinutes))
+              .value(intervalLabel(this.intervalMinutes)).font({ size: 13 }).height(32)
               .fontColor($r('app.color.accent')).selectedOptionFontColor($r('app.color.accent'))
               .accessibilityText('日历同步间隔')
               .onSelect((index: number) => { this.updateSchedule(true, INTERVALS[index]) })
           }
           Toggle({ type: ToggleType.Switch, isOn: this.autoSync }).selectedColor($r('app.color.action'))
             .enabled(!this.schedulePending && (!this.busy || this.calendarBusy) && !this.savingContact)
-            .accessibilityText('后台自动同步')
+            .accessibilityText('自动同步')
             .onChange((enabled: boolean) => { this.updateSchedule(enabled, this.intervalMinutes) })
         }, (revision: number) => String(revision))
       }.width('100%').height(40)
-      if (this.schedulePending) {
-        Text('正在等待保存设置…').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
-      } else if (this.autoSync && (this.systemMinutes > 0 || !this.busy) && this.systemMinutes !== this.intervalMinutes) {
+      if (!this.schedulePending && this.autoSync && (this.systemMinutes > 0 || !this.busy) && this.systemMinutes !== this.intervalMinutes) {
         Text(this.systemMinutes > 0 ? '系统挂起时约每 ' + intervalLabel(this.systemMinutes) + ' 同步' :
           '后台任务未注册，请重新开启').fontSize(13)
             .fontColor(this.systemMinutes > 0 ? $r('app.color.text_secondary') : $r('app.color.warning')).width('100%')
@@ -1270,7 +1268,7 @@ struct Index {
             this.task(async () => { if (this.account) await this.connect(this.account, false) })
           })
       }
-    }.padding({left:16,right:16,top:12,bottom:12}).width('100%').backgroundColor($r('app.color.surface')).borderRadius(18)
+    }.width('100%')
   }
 
   @Builder
@@ -1287,7 +1285,6 @@ struct Index {
         })
       if (this.sources) { Text(this.sources).fontColor($r('app.color.text_secondary')).fontSize(14).width('100%') }
     }
-    if (this.connected) { this.settingsPanel() }
   }
 
   @Builder
