@@ -3568,8 +3568,11 @@ var CalendarSync = class {
     }
     const seen = new Set(state.links.map((l) => l.uid));
     const unlinked = /* @__PURE__ */ new Map();
+    const unlinkedExact = /* @__PURE__ */ new Map();
     for (const e of locals) {
-      if (e.uid && !used.has(e.id)) unlinked.set(e.uid, [...unlinked.get(e.uid) || [], e]);
+      if (used.has(e.id)) continue;
+      if (e.uid) unlinked.set(e.uid, [...unlinked.get(e.uid) || [], e]);
+      unlinkedExact.set(fingerprint(e), [...unlinkedExact.get(fingerprint(e)) || [], e]);
     }
     for (const item of changes) {
       const link = byUrl.get(item.url);
@@ -3626,15 +3629,21 @@ var CalendarSync = class {
           continue;
         }
         const matches = unlinked.get(event.uid) || [];
-        if (matches.length > 1 || matches.length && fingerprint(matches[0]) !== fingerprint(event)) {
+        const exactMatches = unlinkedExact.get(fingerprint(event)) || [];
+        if (matches.length > 1 || matches.length && fingerprint(matches[0]) !== fingerprint(event) || !matches.length && exactMatches.length > 1) {
+          counts.conflicts++;
+          continue;
+        }
+        const existing = matches[0] || exactMatches[0];
+        if (existing && used.has(existing.id)) {
           counts.conflicts++;
           continue;
         }
         assertCalendar(this.user, this.book, this.cal, state);
         checkEnabled();
-        const id = matches[0]?.id || await this.cal.insert(event);
+        const id = existing?.id || await this.cal.insert(event);
         if (id <= 0 || used.has(id)) throw Error("系统未确认新日程");
-        if (!matches.length) byId.set(id, { ...event, id });
+        if (!existing) byId.set(id, { ...event, id });
         seen.add(event.uid);
         used.add(id);
         state.links.push({ url: item.url, etag: item.etag, uid: event.uid, id, base: fingerprint(event) });
