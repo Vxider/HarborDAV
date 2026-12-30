@@ -1,7 +1,7 @@
 import { inspectSources } from '../platform/Sources'
 import { util } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
-import { display } from '@kit.ArkUI'
+import { display, LengthMetrics } from '@kit.ArkUI'
 import { Book, Cache, CalendarSync, Contacts, ContactDiff, ContactConflict, ContactReview, Dav, Link, compactPhone, titleFor } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
 import { matchingExistingCalendars, openCalendar, Session } from '../platform/Calendar'
@@ -28,6 +28,9 @@ function syncTime(value: number): string {
 const intervalOptions: SelectOption[] = INTERVALS.map((minutes: number): SelectOption => {
   return { value: intervalLabel(minutes) }
 })
+const SCROLL_BAR_TRACK_HEIGHT = LengthMetrics.vp(90)
+const WIDE_MARGIN: number = 12
+const PANE_GAP: number = 12
 
 // Measure the content window in vp so split-screen and the outer display
 // can return to a compact layout without changing application state.
@@ -71,7 +74,7 @@ class ReviewRows implements IDataSource {
 @Component
 struct Index {
   @State wide: boolean = false
-  @State paneGap: number = 20
+  @State paneGap: number = PANE_GAP
   @State leftPane: number = 300
   @State contactsDetail: boolean = false
   @State preparingContacts: boolean = false
@@ -82,7 +85,7 @@ struct Index {
   private arrange(width: number, height: number): void {
     this.wide = splitWidth(width, height)
     if (!this.wide) return
-    let gap = 20
+    let gap = PANE_GAP
     let center = Math.min(424, Math.max(310, width * 0.43))
     try {
       if (display.isFoldable()) {
@@ -94,8 +97,8 @@ struct Index {
           for (const rect of screen.getLiveCreaseRegion().creaseRects) {
             if (rect.height <= rect.width) continue
             const x = ui.px2vp(rect.left + rect.width / 2) - (screenWidth - width) / 2
-            const space = Math.max(20, ui.px2vp(rect.width) + 16)
-            if (Math.min(x, width - x) - space / 2 >= 288) {
+            const space = Math.max(PANE_GAP, ui.px2vp(rect.width) + 8)
+            if (Math.min(x, width - x) - space / 2 - WIDE_MARGIN >= 280) {
               center = x
               gap = space
               break
@@ -105,7 +108,7 @@ struct Index {
       }
     } catch (e) { /* Some windows do not expose a live crease. */ }
     this.paneGap = gap
-    this.leftPane = Math.floor(center - gap / 2 - 16)
+    this.leftPane = Math.floor(center - gap / 2 - WIDE_MARGIN)
   }
 
   @State user: string = ''
@@ -992,6 +995,7 @@ struct Index {
       Scroll() {
         Column({space:4}) { this.calendarRows() }.width('100%')
       }.align(Alignment.Top).layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+        .scrollBarHeight(SCROLL_BAR_TRACK_HEIGHT)
       Divider().color($r('app.color.divider'))
       this.syncButton()
     }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor($r('app.color.surface')).borderRadius(20)
@@ -1156,6 +1160,7 @@ struct Index {
           this.reviewItem(diff)
         }, (diff: ContactDiff) => diff.kind + ':' + diff.id)
       }.layoutWeight(1).width('100%').cachedCount(3).scrollBar(BarState.Auto)
+        .scrollBarHeight(SCROLL_BAR_TRACK_HEIGHT)
     }.width('100%').height('100%')
   }
 
@@ -1382,6 +1387,7 @@ struct Index {
               }
             }.width('100%')
           }.align(Alignment.Top).width('100%').layoutWeight(1)
+            .scrollBar(BarState.Auto).scrollBarHeight(SCROLL_BAR_TRACK_HEIGHT)
         }
       }.width('100%').height('100%')
     }
@@ -1412,7 +1418,7 @@ struct Index {
         }
       }.width('100%').constraintSize({maxWidth:600})
     }.width(this.wide ? this.leftPane : '100%').height('100%')
-      .align(Alignment.Top).scrollBar(BarState.Auto)
+      .align(Alignment.Top).scrollBar(BarState.Auto).scrollBarHeight(SCROLL_BAR_TRACK_HEIGHT)
   }
 
   @Builder
@@ -1445,6 +1451,7 @@ struct Index {
         Scroll() {
           Column() { this.loginPanel() }.width('100%').constraintSize({maxWidth:520})
         }.align(Alignment.Top).width('100%').height('100%')
+          .scrollBar(BarState.Auto).scrollBarHeight(SCROLL_BAR_TRACK_HEIGHT)
       }
     }.layoutWeight(1).height('100%')
   }
@@ -1459,7 +1466,7 @@ struct Index {
         this.overview()
         if (this.wide) { this.detailPane() }
       }.width('100%').height('100%').alignItems(VerticalAlign.Top)
-        .padding({left:16, right:16, top:8, bottom:8})
+        .padding({left:this.wide ? WIDE_MARGIN : 8, right:this.wide ? WIDE_MARGIN : 8, top:8, bottom:4})
     }.width('100%').height('100%').backgroundColor($r('app.color.start_window_background'))
       .onAreaChange((oldArea: Area, area: Area) => {
         this.arrange(Number(area.width), Number(area.height))
