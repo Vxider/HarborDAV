@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="AppScope/resources/base/media/harbor_calendar.png" width="88" height="88" alt="HarborDAV 图标">
+  <img src="AppScope/resources/base/media/harbor_sync.png" width="88" height="88" alt="HarborDAV 图标">
 </p>
 
 <h1 align="center">HarborDAV</h1>
