@@ -146,10 +146,16 @@ export interface Session {
   calendar: NativeCalendar
   store: Ledger
   state: Snapshot
+  displayName: string
+}
+
+function localCalendarName(calendar: calendarManager.Calendar): string {
+  const account = calendar.getAccount()
+  return account.displayName || account.name
 }
 
 // Find only calendars that already have a verifiable binding to this iCloud
-// collection. Never infer ownership from a display title alone.
+// collection. A unique exact local calendar name is an explicit reuse match.
 export async function matchingExistingCalendars(ctx: common.Context, user: string, books: Book[],
   cache: Cache): Promise<string[]> {
   if (!books.length) return []
@@ -167,27 +173,37 @@ export async function matchingExistingCalendars(ctx: common.Context, user: strin
   catch (e) { throw calendarError('查询系统日历账户', e as BusinessError) }
 
   const matches: string[] = []
+  const titleCounts = new Map<string, number>()
+  for (const book of books) {
+    if (book.contacts || book.readOnly) continue
+    const title = titleFor(book)
+    titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
+  }
   for (const book of books) {
     if (book.contacts || book.readOnly) continue
     const key = accountKey(user, book)
     const savedId = cache.get('grouped-calendar:' + key)
-    const useLocal = cache.get('use-local:' + key) === '1'
     const pin = cache.get('local-calendar:' + key)
+    if (pin !== undefined) {
+      const parts = pin.match(/^(single|group):(\d+)$/)
+      if (!parts) continue
+      const target = calendars.find((c: calendarManager.Calendar) => c.id === Number(parts[2]))
+      if (target?.getAccount().type === calendarManager.CalendarType.LOCAL) matches.push(book.url)
+      continue
+    }
+    if (cache.get('use-local:' + key) === '1') continue
     const accountMatches = calendars.filter((c: calendarManager.Calendar) => {
       const account = c.getAccount()
       return account.type === calendarManager.CalendarType.CALDAV && account.name === key
     })
-    if (useLocal || (savedId === undefined && accountMatches.length === 0 && pin !== undefined)) {
-      const parts = pin?.match(/^(single|group):(\d+)$/)
-      if (!parts) continue
-      const target = calendars.find((c: calendarManager.Calendar) => c.id === Number(parts[2]))
-      if (!target) continue
-      const account = target.getAccount()
-      const grouped = parts[1] === 'group'
-      const expectedName = grouped ? 'iCloud · ' + user.trim().toLowerCase() : 'Local/' + key
-      const expectedDisplay = book.title.trim().slice(0, 64)
-      if (account.type === calendarManager.CalendarType.LOCAL && account.name === expectedName &&
-        (!grouped || account.displayName === expectedDisplay)) matches.push(book.url)
+    const namedLocals = calendars.filter((c: calendarManager.Calendar) =>
+      c.getAccount().type === calendarManager.CalendarType.LOCAL && localCalendarName(c) === titleFor(book))
+    if (namedLocals.length > 0) {
+      if (savedId === undefined && namedLocals.length === 1 && titleCounts.get(titleFor(book)) === 1) {
+        matches.push(book.url)
+      } else if (savedId !== undefined && accountMatches.length === 1) {
+        matches.push(book.url)
+      }
       continue
     }
     if (savedId !== undefined) continue
@@ -197,8 +213,9 @@ export async function matchingExistingCalendars(ctx: common.Context, user: strin
 }
 
 export async function openCalendar(ctx: common.Context, user: string, book: Book, background: boolean = false,
-  switchToLocal: boolean = false): Promise<Session> {
+  switchToLocal: boolean = false, forceNewLocal: boolean = false): Promise<Session> {
   if (book.contacts || book.readOnly) throw new Error('仅能绑定可写的日历')
+  if (titleFor(book).length > 64) throw new Error('iCloud 日历名称超过系统日历支持的 64 个字符')
   const required: Permissions[] = FULL_CALENDAR ?
     ['ohos.permission.READ_WHOLE_CALENDAR', 'ohos.permission.WRITE_WHOLE_CALENDAR'] :
     ['ohos.permission.READ_CALENDAR', 'ohos.permission.WRITE_CALENDAR']
@@ -229,22 +246,32 @@ export async function openCalendar(ctx: common.Context, user: string, book: Book
   })
   if (matches.length > 1) throw new Error('存在多个同名账户，请检查系统日历')
   const localKey = 'local-calendar:' + key
-  const pin = cache.get(localKey)
+  const priorPin = cache.get(localKey)
+  const pin = forceNewLocal ? undefined : priorPin
+  const title = titleFor(book)
+  const namedLocals = calendars.filter((c: calendarManager.Calendar) =>
+    c.getAccount().type === calendarManager.CalendarType.LOCAL && localCalendarName(c) === title)
   const legacy = savedId !== undefined || matches.length > 0
-  const local = switchToLocal || !legacy || cache.get('use-local:' + key) === '1'
+  const local = switchToLocal || forceNewLocal || pin !== undefined || cache.get('use-local:' + key) === '1' ||
+    (savedId === undefined && namedLocals.length === 1) || !legacy
+  if (local && pin === undefined && namedLocals.length > 1) {
+    throw new Error('存在多个同名本地日历，无法确定要复用哪一本')
+  }
   const type = local ? calendarManager.CalendarType.LOCAL : calendarManager.CalendarType.CALDAV
   const grouped = local ? pin?.startsWith('group:') === true : savedId !== undefined
-  const name = grouped ? groupName : local ? 'Local/' + key : key
-  const displayName = grouped ? book.title.trim().slice(0, 64) :
-    (local && legacy ? ('iCloud 本地 · ' + book.title).slice(0, 64) : titleFor(book))
+  const name = grouped ? groupName : local ?
+    (forceNewLocal && priorPin !== undefined ? 'Local/' + key + '/named-' + util.generateRandomUUID() : 'Local/' + key) : key
+  const displayName = title
   const pinnedId = local ? (pin ? pin.split(':')[1] : undefined) : savedId
   const existing = pinnedId !== undefined ?
     calendars.find((c: calendarManager.Calendar) => c.id === Number(pinnedId)) :
-    (local ? undefined : matches[0])
+    (local ? (namedLocals.length === 1 ? namedLocals[0] : undefined) : matches[0])
+  const reusedByName = local && pin === undefined && existing !== undefined && namedLocals.includes(existing)
   if ((pinnedId !== undefined && !existing) || (!local && savedId !== undefined && matches.length)) {
     throw new Error('找不到原来的系统日历，已停止同步以保护现有记录')
   }
-  if (!existing && (background || !local || pin !== undefined || cache.get('use-local:' + key) === '1')) {
+  if (!existing && (background || !local ||
+      (!forceNewLocal && (pin !== undefined || cache.get('use-local:' + key) === '1')))) {
     throw new Error('缺少原有日历绑定，已停止同步')
   }
   const account: calendarManager.CalendarAccount = { name: name, type: type, displayName: displayName }
@@ -261,27 +288,31 @@ export async function openCalendar(ctx: common.Context, user: string, book: Book
     }
     const refreshed = await manager.getAllCalendars()
     const created = refreshed.find((c: calendarManager.Calendar) => c.id === target.id)
-    if (!created || (grouped && created.getAccount().displayName !== displayName)) {
+    if (!created || created.getAccount().displayName !== displayName) {
       throw new Error('系统未返回可区分的日历，已停止写入')
     }
     target = created
   }
-  const calendar = new IsolatedCalendar(target, key, name, type)
+  const bindingAccount = target.getAccount()
+  const calendar = new IsolatedCalendar(target, key, bindingAccount.name, bindingAccount.type)
   const store = new Ledger(cache, target.id)
   let state = store.load()
   if (state && (state.key !== key || state.calendarId !== target.id ||
       (state.calendarType ?? 'caldav') !== type || !existing)) throw new Error('日历绑定冲突，已停止同步')
   if (pinnedId !== undefined && !state) throw new Error('日历缺少同步记录，已停止同步')
   if (!state) {
-    if ((await calendar.list()).length > 0) throw new Error('已有日程但缺少映射，为避免混入未执行同步')
+    if (!reusedByName && (await calendar.list()).length > 0) {
+      throw new Error('已有日程但缺少映射，为避免混入未执行同步')
+    }
     state = newSnapshot(user, book, calendar)
     store.save(state)
   }
-  if (!existing) cache.set(localKey, 'single:' + target.id)
+  if (local && pin === undefined) cache.set(localKey, 'single:' + target.id)
   if (!existing && book.color) {
     // Respect subsequent color changes made in the system calendar.
     try { await target.setConfig({ color: book.color }) }
     catch (e) { /* The system default color is also usable. */ }
   }
-  return { calendar: calendar, store: store, state: state }
+  return { calendar: calendar, store: store, state: state,
+    displayName: bindingAccount.displayName || bindingAccount.name }
 }

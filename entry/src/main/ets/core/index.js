@@ -3376,7 +3376,7 @@ function accountKey(user, book) {
   return "HarborDAV/" + encodeURIComponent(user.trim().toLowerCase()) + "/" + encodeURIComponent(book.url);
 }
 function titleFor(book) {
-  return ("iCloud · " + book.title).slice(0, 64);
+  return book.title;
 }
 function fingerprint(e) {
   return JSON.stringify([

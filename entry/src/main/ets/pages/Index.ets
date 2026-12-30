@@ -2,7 +2,7 @@ import { inspectSources } from '../platform/Sources'
 import { util } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
 import { display } from '@kit.ArkUI'
-import { Book, Cache, CalendarSync, Contacts, ContactDiff, ContactConflict, ContactReview, Dav, Link, compactPhone } from '../core/index'
+import { Book, Cache, CalendarSync, Contacts, ContactDiff, ContactConflict, ContactReview, Dav, Link, compactPhone, titleFor } from '../core/index'
 import { AppleWire, Login, remember, recall, forget } from '../platform/Cloud'
 import { matchingExistingCalendars, openCalendar, Session } from '../platform/Calendar'
 import { exclusive, openVault } from '../platform/Vault'
@@ -450,7 +450,20 @@ struct Index {
       }
     }
     if (!isEnabled()) return
-    const session = await openCalendar(this.ctx(), this.user, book, background, switchToLocal)
+    let session = await openCalendar(this.ctx(), this.user, book, background, switchToLocal)
+    let renamed = false
+    let oldCalendarNotice = ''
+    if (!switchToLocal && !background && session.state.calendarType === 'local' &&
+      session.displayName !== titleFor(book)) {
+      const previous = new CalendarSync(this.user, book, this.wire, session.calendar, session.store)
+      const check = await previous.run(session.state, isEnabled)
+      if (check.conflicts || check.missing || check.skipped) {
+        oldCalendarNotice = '旧本地日历仍有冲突、待确认或跳过的日程；旧副本已保留，请先核对后再隐藏。'
+      }
+      if (!isEnabled()) return
+      session = await openCalendar(this.ctx(), this.user, book, false, false, true)
+      renamed = true
+    }
     const sync = new CalendarSync(this.user, book, this.wire, session.calendar, session.store)
     const report = await sync.run(session.state, isEnabled)
     if (!isEnabled()) return
@@ -462,9 +475,17 @@ struct Index {
       const cache = await openVault(this.ctx())
       cache.set('use-local:' + session.state.key, '1')
       this.notice = '已切换至本地日历。请在系统日历中隐藏旧副本，避免重复显示。'
+    } else if (renamed && local) {
+      this.notice = [
+        '已改用与 iCloud 同名的本地日历。旧日历保留，可在系统日历中隐藏。',
+        oldCalendarNotice
+      ].filter((message: string) => message.length > 0).join('\n')
     }
     this.contexts.set(book.url, { session: session, sync: sync })
-    if (report.conflicts > 0) this.notice = '「' + book.title + '」两端都有修改，已保留原数据'
+    if (report.conflicts > 0) {
+      this.notice = [this.notice, '「' + book.title + '」两端都有修改，已保留原数据']
+        .filter((message: string) => message.length > 0).join('\n')
+    }
     const result: CalendarResult = {
       url: book.url,
       local: local,

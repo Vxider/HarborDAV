@@ -24,7 +24,7 @@ export function accountKey(user: string, book: Book): string {
   return 'HarborDAV/' + encodeURIComponent(user.trim().toLowerCase()) + '/' + encodeURIComponent(book.url)
 }
 export function titleFor(book: Book): string {
-  return ('iCloud · ' + book.title).slice(0, 64)
+  return book.title
 }
 function fingerprint(e: Appointment) {
   return JSON.stringify([
